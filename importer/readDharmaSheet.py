@@ -4,8 +4,8 @@ import json
 import sys
 
 from googleapiclient.errors import HttpError
-from .importerlib import fetch_credentials
-from .importerlib import get_dharma_assembly_plaques
+from importerlib import fetch_credentials
+from importerlib import get_dharma_assembly_plaques
 from datetime import datetime
 
 

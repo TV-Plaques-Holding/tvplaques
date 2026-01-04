@@ -531,15 +531,13 @@ def parse_jotform_plaque(entry, index):
     sponsor = parse_jotform_entry_sponsor(entry, index)
     if beneficiary == '' and sponsor == '':
         if '2023' not in entry['Submission Date']:
-            print(f'WARNING: Missing beneficiary/sponsor for index={index}', file=sys.stderr)
-            dump_plaque(entry)
+            print(f'WARNING: Missing beneficiary/sponsor for index={index}, entry={entry}', file=sys.stderr)
         return None
 
     term = parse_jotform_entry_term(entry, index)
     if term == '':
         if '2023' not in entry['Submission Date']:
-            print(f'WARNING: Missing term for index={index}', file=sys.stderr)
-            dump_plaque(entry)
+            print(f'WARNING: Missing term for index={index}, entry={entry}', file=sys.stderr)
         return None
 
     submission_date = entry['Submission Date']
@@ -702,8 +700,7 @@ def parse_new_dharma_assembly_plaque(entry, start_date, end_date, event_name="",
         return None
 
     if beneficiary == '' and sponsor == '':
-        print(f'WARNING: Missing DA beneficiary/sponsor for new format plaque', file=sys.stderr)
-        dump_plaque(entry)
+        print(f'WARNING: Missing DA beneficiary/sponsor for new format plaque. entry={entry}', file=sys.stderr)
         return None
 
     return {
@@ -747,8 +744,7 @@ def parse_dharma_assembly_plaque(entry, index, start_date, end_date, event_name=
         return None
 
     if beneficiary == '' and sponsor == '':
-        print(f'WARNING: Missing DA beneficiary/sponsor for index={index}', file=sys.stderr)
-        dump_plaque(entry)
+        print(f'WARNING: Missing DA beneficiary/sponsor for index={index}, entry={entry}', file=sys.stderr)
         return None
 
     return {
