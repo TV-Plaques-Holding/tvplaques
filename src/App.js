@@ -144,9 +144,9 @@ function App(props) {
 
         console.log(`[${new Date().toLocaleString()}] check if browser should reload site`);
         const now=new Date();
-        // reload page every Sunday between 2:00 AM and 4:00 AM.
-        if (now.getDay()==1 && now.getHours()>=2 && now.getHours()<4) {
-          console.log(`[${new Date().toLocaleString()}] plaque updater refresh page.`);
+        // reload page on Monday at 3:00 AM (screen will stay off since it's between 12 AM - 4 AM)
+        if (now.getDay()==1 && now.getHours()==3) {
+          console.log(`[${new Date().toLocaleString()}] plaque updater refresh page at 3 AM Monday.`);
 
           window.location.reload();
         }
@@ -172,34 +172,67 @@ function App(props) {
       },
       30*60*1000)
 
-      console.log(`[${new Date().toLocaleString()}] creating display controller.`);
+      console.log(`[${new Date().toLocaleString()}] creating unified display controller.`);
 
-      const displayController=setInterval(
-        async ()=> {
-          console.log(`[${new Date().toLocaleString()}] display controller wakes up`);
+      // Check if current date/time is in dim mode period
+      const isDimModePeriod = () => {
+        const now = new Date();
+        const year = now.getFullYear();
+        
+        // Define dim mode start: June 7th at 9 PM
+        const dimModeStart = new Date(year, 1, 8, 22, 0, 0); // Month is 0-indexed (5 = June)
+        
+        // Define dim mode end: June 14th at 12 PM (noon)
+        const dimModeEnd = new Date(year, 1, 9, 7, 0, 0);
+        
+        // Check if current time is within the dim mode period
+        const isInDimMode = now >= dimModeStart && now < dimModeEnd;
+        
+        return isInDimMode;
+      };
 
-          // add 20 minutes to the current time
-          // display will darken 20 minutes earlier than black screen start time and recover 20 minutes before the black screen end time 
-          // e.g. black screen from 12 am to 4 am, display will go to black screen from 11:40 pm to 3:40 am. This way it recovers before morning ceremony.
-          const time=new Date(new Date().getTime()+1000 * 60 * 20);
-  
-          if (time.getHours()>=0 && time.getHours()<4) {
-            console.log(`[${new Date().toLocaleString()}] At hour ${time.getHours()}, time ${time.toLocaleString()}, turn off display.`);
+      // Unified function to set display state based on current time and mode
+      const updateDisplayState = () => {
+        const now = new Date();
+        const hour = now.getHours();
+        const isDimMode = isDimModePeriod();
+        
+        console.log(`[${new Date().toLocaleString()}] Display controller checking state at hour ${hour}, mode: ${isDimMode ? 'DIM MODE' : 'REGULAR MODE'}`);
 
-            dispatch({
-              type:"turnOffDisplay"
-            })
+        // Between 12 AM - 4 AM: Black screen (off) - applies to both modes
+        if (hour >= 0 && hour < 4) {
+          console.log(`[${new Date().toLocaleString()}] Setting black screen ON`);
+          dispatch({ type: "turnOffDisplay" }); // Sets showBlackScreen=true
+          // No need to set dimDisplay since black screen takes precedence
+        }
+        // DIM MODE (June 7-21): Dim except during 7-9 PM
+        else if (isDimMode) {
+          // Between 4 AM - 7 PM OR 9 PM - 12 AM: Dimmed display (10% brightness)
+          if ((hour >= 4 && hour < 19) || (hour >= 21 && hour < 24)) {
+            console.log(`[${new Date().toLocaleString()}] DIM MODE: Setting dimmed display ON`);
+            dispatch({ type: "turnOnDisplay" }); // Sets showBlackScreen=false
+            dispatch({ type: "turnOnDimDisplay" }); // Sets dimDisplay=true
           }
-  
-          if (time.getHours()>=4) {
-            console.log(`[${new Date().toLocaleString()}] At hour ${time.getHours()}, time ${time.toLocaleString()}, turn on display.`);
+          // Between 7 PM - 9 PM: Full brightness
+          else if (hour >= 19 && hour < 21) {
+            console.log(`[${new Date().toLocaleString()}] DIM MODE: Setting full brightness (7-9 PM exception)`);
+            dispatch({ type: "turnOnDisplay" }); // Sets showBlackScreen=false
+            dispatch({ type: "turnOffDimDisplay" }); // Sets dimDisplay=false
+          }
+        }
+        // REGULAR MODE: Full brightness from 4 AM to 12 AM (no dimming)
+        else {
+          console.log(`[${new Date().toLocaleString()}] REGULAR MODE: Setting full brightness`);
+          dispatch({ type: "turnOnDisplay" }); // Sets showBlackScreen=false
+          dispatch({ type: "turnOffDimDisplay" }); // Sets dimDisplay=false
+        }
+      };
 
-            dispatch({
-              type:"turnOnDisplay"
-            })
-          }        
-        },
-        10*60*1000)
+      // Run immediately on mount to set correct initial state
+      updateDisplayState();
+
+      // Run every 10 minutes to update state
+      const displayController = setInterval(updateDisplayState, 10 * 60 * 1000)
 
       console.log(`[${new Date().toLocaleString()}] check location=${location} to decide if ChanQi dim controller needs to be created.`);
 
