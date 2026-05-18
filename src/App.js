@@ -12,7 +12,119 @@ import {CARD_HEIGHT, CARD_WIDTH, CARD_MARGIN, W_CARD_HEIGHT, W_CARD_MARGIN, W_CA
 import {MARGIN_PIXELS} from './SVGPlaqueView';
 import axios from 'axios';
 
+const MINUTES_PER_DAY = 24 * 60;
+const REGULAR_SCREEN_ON_MINUTE = 3 * 60 + 50;
+const REGULAR_SCREEN_OFF_MINUTE = 23 * 60;
+const FOQI_SCREEN_OFF_MINUTE = 21 * 60 + 30;
+const CHANQI_BRIGHT_START_MINUTE = 19 * 60;
+const CHANQI_BRIGHT_END_MINUTE = 21 * 60 + 30;
+const FOQI_START = new Date(2026, 4, 17, 0, 0, 0, 0);
+const CHANQI_START = new Date(2026, 5, 20, 20, 0, 0, 0);
+const DISPLAY_DAILY_BOUNDARIES = [
+  [0, 0],
+  [3, 50],
+  [19, 0],
+  [19, 20],
+  [21, 30],
+  [23, 0],
+];
 
+function getMinuteOfDay(date) {
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+function getDisplayMode(now) {
+  if (now >= CHANQI_START) {
+    return "ChanQi";
+  }
+
+  if (now >= FOQI_START) {
+    return "FoQi";
+  }
+
+  return "Regular";
+}
+
+function getDisplayState(now = new Date()) {
+  const mode = getDisplayMode(now);
+  const minuteOfDay = getMinuteOfDay(now);
+  const isRegularOvernightOff =
+    minuteOfDay < REGULAR_SCREEN_ON_MINUTE ||
+    minuteOfDay >= REGULAR_SCREEN_OFF_MINUTE;
+
+  if (mode === "FoQi") {
+    const isFoQiNightOff =
+      minuteOfDay < REGULAR_SCREEN_ON_MINUTE ||
+      minuteOfDay >= FOQI_SCREEN_OFF_MINUTE;
+
+    return {
+      mode,
+      showBlackScreen: isFoQiNightOff,
+      dimDisplay: false,
+      reason: isFoQiNightOff ? "FoQi night off" : "FoQi full brightness",
+    };
+  }
+
+  if (mode === "ChanQi") {
+    const isBrightWindow =
+      minuteOfDay >= CHANQI_BRIGHT_START_MINUTE &&
+      minuteOfDay < CHANQI_BRIGHT_END_MINUTE;
+
+    return {
+      mode,
+      showBlackScreen: isRegularOvernightOff,
+      dimDisplay: !isRegularOvernightOff && !isBrightWindow,
+      reason: isRegularOvernightOff
+        ? "ChanQi overnight off"
+        : isBrightWindow && minuteOfDay < 19 * 60 + 20
+          ? "ChanQi full brightness by 7:20 PM"
+          : isBrightWindow
+            ? "ChanQi full brightness"
+            : minuteOfDay >= FOQI_SCREEN_OFF_MINUTE
+              ? "ChanQi dim after 9:30 PM"
+              : "ChanQi dim",
+    };
+  }
+
+  return {
+    mode,
+    showBlackScreen: isRegularOvernightOff,
+    dimDisplay: false,
+    reason: isRegularOvernightOff
+      ? "Regular overnight off"
+      : "Regular full brightness",
+  };
+}
+
+function getNextTimeOfDay(now, hour, minute) {
+  const next = new Date(now);
+  next.setHours(hour, minute, 0, 0);
+
+  if (next <= now) {
+    next.setDate(next.getDate() + 1);
+  }
+
+  return next;
+}
+
+function getNextDisplayDelayMs(now = new Date()) {
+  const dailyBoundaries = DISPLAY_DAILY_BOUNDARIES.map(([hour, minute]) =>
+    getNextTimeOfDay(now, hour, minute)
+  );
+  const modeBoundaries = [FOQI_START, CHANQI_START].filter((date) => date > now);
+  const nextBoundary = [...dailyBoundaries, ...modeBoundaries].reduce(
+    (earliest, date) => (date < earliest ? date : earliest),
+    new Date(now.getTime() + MINUTES_PER_DAY * 60 * 1000)
+  );
+
+  const delayToBoundary = nextBoundary.getTime() - now.getTime() + 250;
+  return Math.max(1000, Math.min(delayToBoundary, 10 * 60 * 1000));
+}
+
+function applyDisplayState(dispatch, displayState) {
+  dispatch({ type: displayState.showBlackScreen ? "turnOffDisplay" : "turnOnDisplay" });
+  dispatch({ type: displayState.dimDisplay ? "turnOnDimDisplay" : "turnOffDimDisplay" });
+}
 
 function App(props) {
 
@@ -172,111 +284,29 @@ function App(props) {
       },
       30*60*1000)
 
-      console.log(`[${new Date().toLocaleString()}] creating unified display controller.`);
+      console.log(`[${new Date().toLocaleString()}] creating display controller.`);
 
-      // Check if current date/time is in dim mode period
-      const isDimModePeriod = () => {
-        const now = new Date();
-        const year = now.getFullYear();
-        
-        // Define dim mode start: June 7th at 9 PM
-        const dimModeStart = new Date(year, 1, 8, 22, 0, 0); // Month is 0-indexed (5 = June)
-        
-        // Define dim mode end: June 14th at 12 PM (noon)
-        const dimModeEnd = new Date(year, 1, 9, 7, 0, 0);
-        
-        // Check if current time is within the dim mode period
-        const isInDimMode = now >= dimModeStart && now < dimModeEnd;
-        
-        return isInDimMode;
-      };
+      let displayController = null;
 
-      // Unified function to set display state based on current time and mode
       const updateDisplayState = () => {
         const now = new Date();
-        const hour = now.getHours();
-        const isDimMode = isDimModePeriod();
-        
-        console.log(`[${new Date().toLocaleString()}] Display controller checking state at hour ${hour}, mode: ${isDimMode ? 'DIM MODE' : 'REGULAR MODE'}`);
+        const displayState = getDisplayState(now);
 
-        // Between 12 AM - 4 AM: Black screen (off) - applies to both modes
-        if (hour >= 0 && hour < 4) {
-          console.log(`[${new Date().toLocaleString()}] Setting black screen ON`);
-          dispatch({ type: "turnOffDisplay" }); // Sets showBlackScreen=true
-          // No need to set dimDisplay since black screen takes precedence
-        }
-        // DIM MODE (June 7-21): Dim except during 7-9 PM
-        else if (isDimMode) {
-          // Between 4 AM - 7 PM OR 9 PM - 12 AM: Dimmed display (10% brightness)
-          if ((hour >= 4 && hour < 19) || (hour >= 21 && hour < 24)) {
-            console.log(`[${new Date().toLocaleString()}] DIM MODE: Setting dimmed display ON`);
-            dispatch({ type: "turnOnDisplay" }); // Sets showBlackScreen=false
-            dispatch({ type: "turnOnDimDisplay" }); // Sets dimDisplay=true
-          }
-          // Between 7 PM - 9 PM: Full brightness
-          else if (hour >= 19 && hour < 21) {
-            console.log(`[${new Date().toLocaleString()}] DIM MODE: Setting full brightness (7-9 PM exception)`);
-            dispatch({ type: "turnOnDisplay" }); // Sets showBlackScreen=false
-            dispatch({ type: "turnOffDimDisplay" }); // Sets dimDisplay=false
-          }
-        }
-        // REGULAR MODE: Full brightness from 4 AM to 12 AM (no dimming)
-        else {
-          console.log(`[${new Date().toLocaleString()}] REGULAR MODE: Setting full brightness`);
-          dispatch({ type: "turnOnDisplay" }); // Sets showBlackScreen=false
-          dispatch({ type: "turnOffDimDisplay" }); // Sets dimDisplay=false
-        }
+        console.log(
+          `[${now.toLocaleString()}] Display controller: mode=${displayState.mode}, ` +
+          `blackScreen=${displayState.showBlackScreen}, dimDisplay=${displayState.dimDisplay}, ` +
+          `reason=${displayState.reason}`
+        );
+
+        applyDisplayState(dispatch, displayState);
+        displayController = setTimeout(updateDisplayState, getNextDisplayDelayMs(now));
       };
 
-      // Run immediately on mount to set correct initial state
       updateDisplayState();
-
-      // Run every 10 minutes to update state
-      const displayController = setInterval(updateDisplayState, 10 * 60 * 1000)
-
-      console.log(`[${new Date().toLocaleString()}] check location=${location} to decide if ChanQi dim controller needs to be created.`);
-
-      let chanQiDimController=null;
-
-      if (location.includes('WMT') || location.includes('GF')) {
-        console.log(`[${new Date().toLocaleString()}] creating ChanQi dim controller.`);
-
-        // Chan Qi is over, do not set the Chan Qi Dim controller.
-
-        // chanQiDimController=setInterval(
-        //   async ()=> {
-        //     console.log(`[${new Date().toLocaleString()}] ChanQi display controller wakes up`);
-
-        //     // deduct 10 minutes from the current time
-        //     // display will dim from about 9:10 pm to 7:10 pm. 
-        //     const current=new Date();
-        //     const currentPlus30Minutes=new Date(new Date().getTime()+1000 * 60 * 30);
-        //     const time=new Date();
-
-        //     if (current.getHours()>=19 && currentPlus30Minutes.getHours()<=21 ) {
-        //       console.log(`[${new Date().toLocaleString()}] ChanQi controller turn dim OFF. current: ${current}, currentPlus30Minutes: ${currentPlus30Minutes}`);
-
-        //       dispatch({
-        //         type:"turnOffDimDisplay"
-        //       })
-        //     } else {
-        //       console.log(`[${new Date().toLocaleString()}] ChanQi controller turn dim ON. current: ${current}, currentPlus30Minutes: ${currentPlus30Minutes}`);
-
-        //       dispatch({
-        //         type:"turnOnDimDisplay"
-        //       })
-        //     }        
-        //   },
-        //   10*60*1000) 
-        }
         
     return ()=>{
       clearInterval(plaqueUpdater);
-      clearInterval(displayController);
-
-      if (chanQiDimController) {
-        clearInterval(chanQiDimController);
-      }
+      clearTimeout(displayController);
     }
   }, []);
 
