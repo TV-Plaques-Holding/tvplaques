@@ -10,6 +10,7 @@ import {SvgFile, TextOverlay} from './SVGOverlay';
 export const CARD_HEIGHT = 612;
 export const CARD_WIDTH = 204;
 export const CARD_MARGIN = 0;
+const MMB_COLOR = '#e4503a';
 
 // the text boxes width of each type of plaques 
 export const plaqueMeasurements={
@@ -109,16 +110,16 @@ const CARD_STYLE = (props) => ({
   transformOrigin: 'top left',
 }); 
 
-const SVG_STYLE = (color) => ({
-  backgroundColor: color,
+const SVG_STYLE = (color, shadowColor = color) => ({
+  background: color,
   // display: 'inline-block',
   width: CARD_WIDTH,
   height: CARD_HEIGHT,
-  boxShadow: `0 2px 17px 0px ${color}`,
+  boxShadow: `0 2px 17px 0px ${shadowColor}`,
 });
 
 export function MmbPlaque(props) {
-  let svgDivStyle=SVG_STYLE('#ee203b');
+  let svgDivStyle=SVG_STYLE(MMB_COLOR);
   let svgStyle={
     height:"564px",
     width:"163px",
@@ -225,17 +226,17 @@ const W_CARD_STYLE = (props) => ({
   transformOrigin: 'top left',
 }); 
 
-const W_SVG_STYLE = (color) => ({
-  backgroundColor: color,
+const W_SVG_STYLE = (color, shadowColor = color) => ({
+  background: color,
   // display: 'inline-block',
   width: W_CARD_WIDTH,
   height: W_CARD_HEIGHT,
-  boxShadow: `0 2px 17px 0px ${color}`,
+  boxShadow: `0 2px 17px 0px ${shadowColor}`,
 });
 
  function WMmbPlaque(props) {
 
-    let svgDivStyle=W_SVG_STYLE('#ee203b');
+    let svgDivStyle=W_SVG_STYLE(MMB_COLOR);
     let svgStyle={
       height:"722px",
       width:"296px"
