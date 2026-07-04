@@ -1,4 +1,3 @@
-
 import './App.css';
 import React, { useEffect } from 'react';
 import PlaqueCarousel from './Carousel';
@@ -19,7 +18,8 @@ const FOQI_SCREEN_OFF_MINUTE = 21 * 60 + 30;
 const CHANQI_BRIGHT_START_MINUTE = 19 * 60;
 const CHANQI_BRIGHT_END_MINUTE = 21 * 60 + 30;
 const FOQI_START = new Date(2026, 4, 17, 0, 0, 0, 0);
-const CHANQI_START = new Date(2026, 5, 20, 20, 0, 0, 0);
+const CHANQI_START = new Date(2026, 11, 26, 0, 0, 0, 0);  // Dec 26, 2026
+const CHANQI_END = new Date(2027, 0, 30, 12, 0, 0, 0);     // Jan 30, 2027
 const DISPLAY_DAILY_BOUNDARIES = [
   [0, 0],
   [3, 50],
@@ -34,7 +34,7 @@ function getMinuteOfDay(date) {
 }
 
 function getDisplayMode(now) {
-  if (now >= CHANQI_START) {
+  if (now >= CHANQI_START && now < CHANQI_END) {
     return "ChanQi";
   }
 
@@ -111,7 +111,7 @@ function getNextDisplayDelayMs(now = new Date()) {
   const dailyBoundaries = DISPLAY_DAILY_BOUNDARIES.map(([hour, minute]) =>
     getNextTimeOfDay(now, hour, minute)
   );
-  const modeBoundaries = [FOQI_START, CHANQI_START].filter((date) => date > now);
+  const modeBoundaries = [FOQI_START, CHANQI_START, CHANQI_END].filter((date) => date > now);
   const nextBoundary = [...dailyBoundaries, ...modeBoundaries].reduce(
     (earliest, date) => (date < earliest ? date : earliest),
     new Date(now.getTime() + MINUTES_PER_DAY * 60 * 1000)
