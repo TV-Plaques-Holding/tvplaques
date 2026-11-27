@@ -329,10 +329,9 @@ function calculateFontSize(inStr, maxWidth, maxHeight, startingFontSize, fontFam
 
     }
 
-    inStr = inStr.replace('\n', '<br/>');
     textMeasurementObj.style.fontFamily = fontFamily;
     textMeasurementObj.style.fontSize = `${fontSize}px`;
-    textMeasurementObj.innerHTML = inStr;
+    textMeasurementObj.innerText = inStr;
 
     while (fontSize > 1 && (textMeasurementObj.offsetWidth >= maxWidth || textMeasurementObj.offsetHeight >= maxHeight)) {
         fontSize--;

@@ -219,6 +219,41 @@ export class D1PlaqueRepository {
     return row ? { ...row, is_active: Boolean(row.is_active) } : null;
   }
 
+  async listApproverUsers() {
+    const { results } = await this.db
+      .prepare('SELECT * FROM approver_users ORDER BY created_at ASC, email ASC')
+      .all();
+    return results.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
+  }
+
+  async upsertApproverUser({ email, display_name, role, is_active = true }) {
+    const normalized = String(email).trim().toLowerCase();
+    await this.db
+      .prepare(
+        `INSERT INTO approver_users (email, display_name, role, is_active)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET
+           display_name = excluded.display_name,
+           role = excluded.role,
+           is_active = excluded.is_active`
+      )
+      .bind(normalized, display_name || normalized, role || 'approver', is_active ? 1 : 0)
+      .run();
+    const row = await this.db
+      .prepare('SELECT * FROM approver_users WHERE email = ?')
+      .bind(normalized)
+      .first();
+    return row ? { ...row, is_active: Boolean(row.is_active) } : null;
+  }
+
+  async deleteApproverUser(normalizedEmail) {
+    const res = await this.db
+      .prepare('DELETE FROM approver_users WHERE email = ?')
+      .bind(normalizedEmail)
+      .run();
+    return (res.meta?.changes || 0) > 0;
+  }
+
   async appendAuditLog(entry) {
     await this.db
       .prepare('INSERT INTO plaque_audit_log (plaque_id, actor_email, action, details_json) VALUES (?, ?, ?, ?)')

@@ -626,6 +626,60 @@ export async function getPlaqueHistory(repo, plaqueId) {
   return { plaque, history };
 }
 
+const ALLOWED_ADMIN_ROLES = new Set(['admin', 'approver', 'treasurer']);
+
+export async function listApproverUsers(repo) {
+  return repo.listApproverUsers();
+}
+
+export async function saveApproverUser(repo, actorEmail, payload) {
+  const email = normalizeEmail(payload.email);
+  if (!email || !email.includes('@')) {
+    throw new ServiceError(400, 'Valid email is required.');
+  }
+  const role = String(payload.role || 'approver').trim().toLowerCase();
+  if (!ALLOWED_ADMIN_ROLES.has(role)) {
+    throw new ServiceError(400, 'Role must be admin, approver, or treasurer.');
+  }
+  const isActive = payload.is_active === undefined ? true : Boolean(payload.is_active);
+  const displayName = String(payload.display_name || '').trim() || email;
+
+  if (email === normalizeEmail(actorEmail) && (!isActive || role !== 'admin')) {
+    throw new ServiceError(400, 'You cannot deactivate or demote your own admin account.');
+  }
+
+  const users = await repo.listApproverUsers();
+  const existing = users.find((u) => u.email.toLowerCase() === email);
+  const activeAdmins = users.filter((u) => u.is_active && u.role === 'admin');
+  if (existing && existing.is_active && existing.role === 'admin' && (!isActive || role !== 'admin') && activeAdmins.length <= 1) {
+    throw new ServiceError(400, 'At least one active admin must remain.');
+  }
+
+  return repo.upsertApproverUser({
+    email,
+    display_name: displayName,
+    role,
+    is_active: isActive,
+  });
+}
+
+export async function removeApproverUser(repo, actorEmail, targetEmail) {
+  const email = normalizeEmail(targetEmail);
+  if (!email) throw new ServiceError(400, 'Email is required.');
+  if (email === normalizeEmail(actorEmail)) {
+    throw new ServiceError(400, 'You cannot remove your own admin account.');
+  }
+  const users = await repo.listApproverUsers();
+  const target = users.find((u) => u.email.toLowerCase() === email);
+  if (!target) throw new ServiceError(404, 'Admin user not found.');
+  const activeAdmins = users.filter((u) => u.is_active && u.role === 'admin');
+  if (target.is_active && target.role === 'admin' && activeAdmins.length <= 1) {
+    throw new ServiceError(400, 'Cannot remove the last active admin.');
+  }
+  await repo.deleteApproverUser(email);
+  return { deleted: true, email };
+}
+
 function toLegacyDate(isoDate) {
   if (!isoDate) return 'Permanent';
   const [yyyy, mm, dd] = isoDate.split('-');

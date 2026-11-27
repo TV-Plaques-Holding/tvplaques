@@ -2,6 +2,15 @@
  * Transactional Email Service ($0/month Resend REST API + In-Memory test implementation).
  */
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export class InMemoryEmailService {
   constructor() {
     this.sent = [];
@@ -68,12 +77,12 @@ export class ResendEmailService {
       <h2>Plaque Request Received</h2>
       <p>Thank you for submitting your plaque request. It is currently <strong>pending Sangha approval</strong>.</p>
       <ul>
-        <li><strong>Request ID:</strong> ${plaque.id}</li>
-        <li><strong>Type:</strong> ${plaque.type_key}</li>
-        <li><strong>Beneficiary:</strong> ${plaque.beneficiary || '(none)'}</li>
-        <li><strong>Sponsor:</strong> ${plaque.sponsor || '(none)'}</li>
-        <li><strong>Dates:</strong> ${dates}</li>
-        <li><strong>Locations:</strong> ${(plaque.locations || []).join(', ')}</li>
+        <li><strong>Request ID:</strong> ${escapeHtml(plaque.id)}</li>
+        <li><strong>Type:</strong> ${escapeHtml(plaque.type_key)}</li>
+        <li><strong>Beneficiary:</strong> ${escapeHtml(plaque.beneficiary || '(none)')}</li>
+        <li><strong>Sponsor:</strong> ${escapeHtml(plaque.sponsor || '(none)')}</li>
+        <li><strong>Dates:</strong> ${escapeHtml(dates)}</li>
+        <li><strong>Locations:</strong> ${escapeHtml((plaque.locations || []).join(', '))}</li>
       </ul>
       <p>You will receive another email once your plaque is approved.</p>
     `;
@@ -96,11 +105,11 @@ export class ResendEmailService {
 
     const html = `
       <h2>Plaque Request Approved</h2>
-      <p>Your plaque request (#${plaque.id}) has been <strong>approved</strong>.</p>
+      <p>Your plaque request (#${escapeHtml(plaque.id)}) has been <strong>approved</strong>.</p>
       <ul>
-        <li><strong>Beneficiary:</strong> ${plaque.beneficiary || '(none)'}</li>
-        <li><strong>Sponsor:</strong> ${plaque.sponsor || '(none)'}</li>
-        <li><strong>Active Dates:</strong> ${dates}</li>
+        <li><strong>Beneficiary:</strong> ${escapeHtml(plaque.beneficiary || '(none)')}</li>
+        <li><strong>Sponsor:</strong> ${escapeHtml(plaque.sponsor || '(none)')}</li>
+        <li><strong>Active Dates:</strong> ${escapeHtml(dates)}</li>
       </ul>
       ${paymentNote}
       <p>${visibilityNote}</p>

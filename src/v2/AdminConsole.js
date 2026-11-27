@@ -40,15 +40,18 @@ import {
   approvePlaque,
   approveUpdateRequest,
   bulkUpdatePlaques,
+  deleteAdminUser,
   deleteScheduleRule,
   editPlaque,
   fetchAdminPlaqueHistory,
   fetchAdminPlaques,
   fetchAdminUpdateRequests,
+  fetchAdminUsers,
   fetchScheduleRules,
   fetchTvConfigs,
   rejectPlaque,
   rejectUpdateRequest,
+  saveAdminUser,
   saveScheduleRule,
   saveTvConfig,
   unapprovePlaque,
@@ -80,7 +83,12 @@ export default function AdminConsole() {
   const [updatePayTarget, setUpdatePayTarget] = useState(null);
   const [updatePayMethod, setUpdatePayMethod] = useState('zelle');
   const [historyModal, setHistoryModal] = useState({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] });
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [canManageUsers, setCanManageUsers] = useState(false);
+  const [userForm, setUserForm] = useState({ email: '', display_name: '', role: 'approver', is_active: true });
   const [tvConfigs, setTvConfigs] = useState([]);
+  const activeAdminCount = adminUsers.filter((u) => u.is_active && u.role === 'admin').length;
+  const isEditingSelf = Boolean(userForm.email && (signedInEmail || devEmail || '').toLowerCase() === userForm.email.trim().toLowerCase());
   const [scheduleRules, setScheduleRules] = useState([]);
   const [scheduleConflicts, setScheduleConflicts] = useState([]);
   const [defaultSchedule, setDefaultSchedule] = useState({ on_time: '03:50', off_time: '21:30' });
@@ -126,15 +134,18 @@ export default function AdminConsole() {
   const loadData = async () => {
     setError('');
     try {
-      const [pList, updList, cList, schedData] = await Promise.all([
+      const [pList, updList, cList, schedData, usersRes] = await Promise.all([
         fetchAdminPlaques({}, devEmail),
         fetchAdminUpdateRequests('', devEmail),
         fetchTvConfigs(devEmail),
         fetchScheduleRules(devEmail),
+        fetchAdminUsers(devEmail).then((u) => ({ ok: true, users: u })).catch(() => ({ ok: false, users: [] })),
       ]);
       setPlaques(pList);
       setUpdateRequests(updList || []);
       setTvConfigs(cList);
+      setCanManageUsers(usersRes.ok);
+      setAdminUsers(usersRes.users || []);
       setScheduleRules(schedData.rules || []);
       setScheduleConflicts(schedData.conflicts || []);
       const def = (schedData.rules || []).find((r) => r.rule_scope === 'default');
@@ -593,6 +604,7 @@ export default function AdminConsole() {
           <Tab label={`Plaques (${filteredPlaques.length} / ${plaques.length})`} />
           <Tab label={`TV Display Configs (${tvConfigs.length})`} />
           <Tab label={`Display ON/OFF Schedule (${scheduleRules.length})`} />
+          {canManageUsers && <Tab label={`Admin Users (${adminUsers.length})`} />}
         </Tabs>
 
         {tab === 0 && (
@@ -1280,6 +1292,132 @@ export default function AdminConsole() {
                       </TableRow>
                     );
                   })}
+              </TableBody>
+            </Table>
+          </Stack>
+        )}
+
+        {tab === 3 && canManageUsers && (
+          <Stack spacing={3}>
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography variant="h6" gutterBottom>Add / Update Admin or Approver</Typography>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="center" flexWrap="wrap">
+                <TextField
+                  size="small"
+                  label="Google Email"
+                  placeholder="user@example.com"
+                  value={userForm.email}
+                  onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
+                  sx={{ minWidth: 240 }}
+                />
+                <TextField
+                  size="small"
+                  label="Display Name"
+                  placeholder="Full Name"
+                  value={userForm.display_name}
+                  onChange={(e) => setUserForm({ ...userForm, display_name: e.target.value })}
+                  sx={{ minWidth: 180 }}
+                />
+                <FormControl size="small" sx={{ minWidth: 140 }}>
+                  <InputLabel>Role</InputLabel>
+                  <Select
+                    label="Role"
+                    disabled={isEditingSelf}
+                    value={userForm.role}
+                    onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
+                  >
+                    <MenuItem value="admin">Admin (Full Access)</MenuItem>
+                    <MenuItem value="approver">Approver</MenuItem>
+                    <MenuItem value="treasurer">Treasurer</MenuItem>
+                  </Select>
+                </FormControl>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      disabled={isEditingSelf}
+                      checked={Boolean(userForm.is_active)}
+                      onChange={(e) => setUserForm({ ...userForm, is_active: e.target.checked })}
+                    />
+                  }
+                  label="Active"
+                />
+                <Button
+                  variant="contained"
+                  onClick={() =>
+                    saveAdminUser(userForm, devEmail)
+                      .then(() => {
+                        setUserForm({ email: '', display_name: '', role: 'approver', is_active: true });
+                        setStatusMessage('Admin user saved.');
+                        return loadData();
+                      })
+                      .catch((err) => setError(err.response?.data?.error || err.message))
+                  }
+                >
+                  Save User
+                </Button>
+              </Stack>
+            </Paper>
+
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Email</TableCell>
+                  <TableCell>Display Name</TableCell>
+                  <TableCell>Role</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {adminUsers.map((u) => {
+                  const isSelf = (signedInEmail || devEmail || '').toLowerCase() === u.email.toLowerCase();
+                  return (
+                    <TableRow key={u.email}>
+                      <TableCell>{u.email}{isSelf ? ' (You)' : ''}</TableCell>
+                      <TableCell>{u.display_name}</TableCell>
+                      <TableCell>
+                        <Chip size="small" label={u.role} color={u.role === 'admin' ? 'primary' : 'default'} />
+                      </TableCell>
+                      <TableCell>
+                        <Chip size="small" label={u.is_active ? 'Active' : 'Inactive'} color={u.is_active ? 'success' : 'default'} />
+                      </TableCell>
+                      <TableCell>
+                        <Stack direction="row" spacing={1}>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() =>
+                              setUserForm({
+                                email: u.email,
+                                display_name: u.display_name,
+                                role: u.role,
+                                is_active: u.is_active,
+                              })
+                            }
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            disabled={isSelf || (u.is_active && u.role === 'admin' && activeAdminCount <= 1)}
+                            onClick={() =>
+                              deleteAdminUser(u.email, devEmail)
+                                .then(() => {
+                                  setStatusMessage(`Removed ${u.email}.`);
+                                  return loadData();
+                                })
+                                .catch((err) => setError(err.response?.data?.error || err.message))
+                            }
+                          >
+                            Remove
+                          </Button>
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </Stack>

@@ -19,6 +19,9 @@ import {
   rejectPlaqueUpdateRequest,
   updateUpdateRequestPayment,
   getPlaqueHistory,
+  listApproverUsers,
+  saveApproverUser,
+  removeApproverUser,
   getTvFeed,
 } from './services/plaqueService.js';
 import {
@@ -29,7 +32,7 @@ import {
 function corsHeaders(env) {
   return {
     'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-dev-email, x-webhook-secret, If-None-Match',
   };
 }
@@ -50,7 +53,7 @@ async function verifyGoogleIdToken(idToken, expectedClientId) {
   if (!res.ok) return null;
   const info = await res.json();
   if (info.email_verified !== 'true' && info.email_verified !== true) return null;
-  if (expectedClientId && info.aud !== expectedClientId) return null;
+  if (!expectedClientId || info.aud !== expectedClientId) return null;
   return normalizeEmail(info.email);
 }
 
@@ -294,6 +297,26 @@ export default {
         await requireWorkerApprover(request, repo, env);
         const data = await getPlaqueHistory(repo, adminHistMatch[1]);
         return json(200, data, env);
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/users') {
+        await requireWorkerApprover(request, repo, env, ['admin']);
+        const users = await listApproverUsers(repo);
+        return json(200, { users }, env);
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/users') {
+        const user = await requireWorkerApprover(request, repo, env, ['admin']);
+        const body = await request.json();
+        const saved = await saveApproverUser(repo, user.email, body);
+        return json(200, { user: saved }, env);
+      }
+
+      const adminUserDelMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+      if (request.method === 'DELETE' && adminUserDelMatch) {
+        const user = await requireWorkerApprover(request, repo, env, ['admin']);
+        const result = await removeApproverUser(repo, user.email, decodeURIComponent(adminUserDelMatch[1]));
+        return json(200, result, env);
       }
 
       if (request.method === 'POST' && path === '/api/webhooks/payment') {

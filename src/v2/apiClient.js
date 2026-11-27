@@ -170,3 +170,24 @@ export async function fetchAdminPlaqueHistory(plaqueId, devEmail = '') {
   });
   return res.data;
 }
+
+export async function fetchAdminUsers(devEmail = '') {
+  const res = await axios.get(`${API_BASE}/admin/users`, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.users;
+}
+
+export async function saveAdminUser(userData, devEmail = '') {
+  const res = await axios.post(`${API_BASE}/admin/users`, userData, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.user;
+}
+
+export async function deleteAdminUser(email, devEmail = '') {
+  const res = await axios.delete(`${API_BASE}/admin/users/${encodeURIComponent(email)}`, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data;
+}

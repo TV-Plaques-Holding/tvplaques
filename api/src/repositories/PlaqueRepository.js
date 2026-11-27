@@ -169,6 +169,34 @@ export class InMemoryPlaqueRepository {
     );
   }
 
+  async listApproverUsers() {
+    return [...this.approverUsers];
+  }
+
+  async upsertApproverUser({ email, display_name, role, is_active = true }) {
+    const normalized = String(email).trim().toLowerCase();
+    const idx = this.approverUsers.findIndex((u) => u.email.toLowerCase() === normalized);
+    const record = {
+      email: normalized,
+      display_name: display_name || normalized,
+      role: role || 'approver',
+      is_active: Boolean(is_active),
+      created_at: idx === -1 ? new Date().toISOString() : (this.approverUsers[idx].created_at || new Date().toISOString()),
+    };
+    if (idx === -1) {
+      this.approverUsers.push(record);
+    } else {
+      this.approverUsers[idx] = record;
+    }
+    return record;
+  }
+
+  async deleteApproverUser(normalizedEmail) {
+    const beforeLen = this.approverUsers.length;
+    this.approverUsers = this.approverUsers.filter((u) => u.email.toLowerCase() !== normalizedEmail);
+    return this.approverUsers.length < beforeLen;
+  }
+
   async appendAuditLog(entry) {
     const record = {
       id: this._nextAuditId++,

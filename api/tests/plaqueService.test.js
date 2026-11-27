@@ -22,6 +22,9 @@ import {
   approvePlaqueUpdateRequest,
   updateUpdateRequestPayment,
   getPlaqueHistory,
+  listApproverUsers,
+  saveApproverUser,
+  removeApproverUser,
   ServiceError,
 } from '../src/services/plaqueService.js';
 
@@ -369,4 +372,35 @@ test('User plaque update requests stay separate until approved, track payment, m
   const details = typeof mergeLog.details === 'string' ? JSON.parse(mergeLog.details) : mergeLog.details;
   assert.ok(details.before);
   assert.ok(details.after);
+});
+
+test('Admin user management adds, updates, removes, and prevents self-removal', async () => {
+  const repo = new InMemoryPlaqueRepository();
+  const initial = await listApproverUsers(repo);
+  assert.equal(initial.length, 1);
+
+  await saveApproverUser(repo, 'admin@bodhilight.org', {
+    email: 'helper@bodhilight.org',
+    display_name: 'Helper',
+    role: 'approver',
+  });
+  assert.equal((await listApproverUsers(repo)).length, 2);
+
+  await assert.rejects(
+    () => removeApproverUser(repo, 'admin@bodhilight.org', 'admin@bodhilight.org'),
+    (err) => err instanceof ServiceError && err.status === 400
+  );
+
+  await assert.rejects(
+    () => saveApproverUser(repo, 'admin@bodhilight.org', { email: 'admin@bodhilight.org', role: 'approver', is_active: true }),
+    (err) => err instanceof ServiceError && err.status === 400
+  );
+
+  await assert.rejects(
+    () => removeApproverUser(repo, 'other-admin@bodhilight.org', 'admin@bodhilight.org'),
+    (err) => err instanceof ServiceError && err.status === 400
+  );
+
+  await removeApproverUser(repo, 'admin@bodhilight.org', 'helper@bodhilight.org');
+  assert.equal((await listApproverUsers(repo)).length, 1);
 });
