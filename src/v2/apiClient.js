@@ -114,3 +114,59 @@ export async function deleteScheduleRule(id, devEmail = '') {
   });
   return res.data;
 }
+
+export async function fetchMyPlaques(devEmail = '') {
+  const res = await axios.get(`${API_BASE}/my/plaques`, { headers: buildAdminHeaders(devEmail) });
+  return res.data;
+}
+
+export async function submitPlaqueUpdateRequest(plaqueId, payload, devEmail = '') {
+  const res = await axios.post(`${API_BASE}/my/plaques/${plaqueId}/update-requests`, payload, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.updateRequest;
+}
+
+export async function fetchMyPlaqueHistory(plaqueId, devEmail = '') {
+  const res = await axios.get(`${API_BASE}/my/plaques/${plaqueId}/history`, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data;
+}
+
+export async function fetchAdminUpdateRequests(approvalStatus = '', devEmail = '') {
+  const params = approvalStatus ? { approval_status: approvalStatus } : {};
+  const res = await axios.get(`${API_BASE}/admin/update-requests`, {
+    params,
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.updateRequests;
+}
+
+export async function approveUpdateRequest(id, devEmail = '') {
+  const res = await axios.patch(`${API_BASE}/admin/update-requests/${id}/approve`, {}, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data;
+}
+
+export async function rejectUpdateRequest(id, reason = '', devEmail = '') {
+  const res = await axios.patch(`${API_BASE}/admin/update-requests/${id}/reject`, { reason }, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.updateRequest;
+}
+
+export async function updateUpdateRequestPayment(id, paymentData, devEmail = '') {
+  const res = await axios.patch(`${API_BASE}/admin/update-requests/${id}/payment`, paymentData, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.updateRequest;
+}
+
+export async function fetchAdminPlaqueHistory(plaqueId, devEmail = '') {
+  const res = await axios.get(`${API_BASE}/admin/plaques/${plaqueId}/history`, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data;
+}

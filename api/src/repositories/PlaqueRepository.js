@@ -50,6 +50,7 @@ export class InMemoryPlaqueRepository {
       },
     ]);
     this.auditLog = [];
+    this.updateRequests = [];
     this._nextEventId = 1;
     this._nextAuditId = 1;
   }
@@ -196,5 +197,44 @@ export class InMemoryPlaqueRepository {
 
   async deleteScheduleRule(id) {
     this.scheduleRules = this.scheduleRules.filter((r) => r.id !== id);
+  }
+
+  async listPlaquesByEmail(normalizedEmail) {
+    return this.plaques.filter((p) => p.requester_email === normalizedEmail);
+  }
+
+  async createUpdateRequest(reqData) {
+    const now = new Date().toISOString();
+    const record = { ...reqData, created_at: now, updated_at: now };
+    this.updateRequests.push(record);
+    return record;
+  }
+
+  async getUpdateRequestById(id) {
+    return this.updateRequests.find((r) => r.id === id) || null;
+  }
+
+  async listUpdateRequests(filters = {}) {
+    return this.updateRequests.filter((r) => {
+      if (filters.approval_status && r.approval_status !== filters.approval_status) return false;
+      if (filters.requester_email && r.requester_email !== filters.requester_email) return false;
+      if (filters.plaque_id && r.plaque_id !== filters.plaque_id) return false;
+      return true;
+    });
+  }
+
+  async updateUpdateRequest(id, patch) {
+    const idx = this.updateRequests.findIndex((r) => r.id === id);
+    if (idx === -1) return null;
+    this.updateRequests[idx] = {
+      ...this.updateRequests[idx],
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    return this.updateRequests[idx];
+  }
+
+  async listPlaqueAuditLog(plaqueId) {
+    return this.auditLog.filter((a) => a.plaque_id === plaqueId);
   }
 }

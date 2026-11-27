@@ -69,7 +69,7 @@ export default function RequestPortal({ mode = 'request' }) {
   const [hideSponsor, setHideSponsor] = useState(false);
   const [form, setForm] = useState({
     requester_name: '',
-    requester_email: '',
+    requester_email: window.sessionStorage.getItem('bli_user_email') || '',
     requester_phone: '',
     type_key: 'mmb',
     beneficiary: '',
@@ -188,9 +188,20 @@ export default function RequestPortal({ mode = 'request' }) {
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
       <Paper sx={{ p: 4 }}>
-        <Typography variant="h4" gutterBottom>
-          {isEventMode ? 'Dharma Assembly / Event Plaque Request' : 'BLI Plaque Request Portal'}
-        </Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1 }}>
+          <Typography variant="h4">
+            {isEventMode ? 'Dharma Assembly / Event Plaque Request' : 'BLI Plaque Request Portal'}
+          </Typography>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => {
+              window.location.href = '/?mode=my-plaques';
+            }}
+          >
+            ← My Plaques
+          </Button>
+        </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
           All requests require Sangha approval before appearing on temple TVs.
         </Typography>

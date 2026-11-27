@@ -107,7 +107,7 @@ export class D1PlaqueRepository {
 
   async updatePlaque(id, patch) {
     const allowedFields = [
-      'beneficiary', 'sponsor', 'type_key', 'locations_json',
+      'beneficiary', 'sponsor', 'type_key', 'locations_json', 'duration_kind',
       'approval_status', 'approved_by', 'approved_at', 'rejection_reason',
       'volunteer_limit_overridden', 'payment_status', 'payment_method',
       'payment_reference', 'amount_cents', 'is_public', 'start_date', 'end_date',
@@ -275,5 +275,119 @@ export class D1PlaqueRepository {
 
   async deleteScheduleRule(id) {
     await this.db.prepare('DELETE FROM display_schedule_rules WHERE id = ?').bind(id).run();
+  }
+
+  async listPlaquesByEmail(normalizedEmail) {
+    const { results } = await this.db
+      .prepare('SELECT * FROM plaques WHERE requester_email = ? ORDER BY created_at DESC')
+      .bind(normalizedEmail)
+      .all();
+    return results.map(mapPlaqueRow);
+  }
+
+  async createUpdateRequest(reqData) {
+    await this.db
+      .prepare(
+        `INSERT INTO plaque_update_requests (
+          id, plaque_id, requester_email, update_kind, proposed_beneficiary,
+          proposed_sponsor, extend_months, make_permanent, proposed_end_date, proposed_is_public,
+          notes, payment_required, payment_status, approval_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        reqData.id,
+        reqData.plaque_id,
+        reqData.requester_email,
+        reqData.update_kind,
+        reqData.proposed_beneficiary ?? null,
+        reqData.proposed_sponsor ?? null,
+        reqData.extend_months ?? null,
+        reqData.make_permanent ? 1 : 0,
+        reqData.proposed_end_date ?? null,
+        reqData.proposed_is_public === null || reqData.proposed_is_public === undefined
+          ? null
+          : reqData.proposed_is_public
+            ? 1
+            : 0,
+        reqData.notes ?? null,
+        reqData.payment_required ? 1 : 0,
+        reqData.payment_status,
+        reqData.approval_status
+      )
+      .run();
+    return this.getUpdateRequestById(reqData.id);
+  }
+
+  async getUpdateRequestById(id) {
+    const row = await this.db
+      .prepare('SELECT * FROM plaque_update_requests WHERE id = ?')
+      .bind(id)
+      .first();
+    if (!row) return null;
+    return {
+      ...row,
+      make_permanent: Boolean(row.make_permanent),
+      payment_required: Boolean(row.payment_required),
+      proposed_is_public: row.proposed_is_public === null || row.proposed_is_public === undefined ? null : Boolean(row.proposed_is_public),
+    };
+  }
+
+  async listUpdateRequests(filters = {}) {
+    const where = ['1=1'];
+    const values = [];
+    if (filters.approval_status) {
+      where.push('approval_status = ?');
+      values.push(filters.approval_status);
+    }
+    if (filters.requester_email) {
+      where.push('requester_email = ?');
+      values.push(filters.requester_email);
+    }
+    if (filters.plaque_id) {
+      where.push('plaque_id = ?');
+      values.push(filters.plaque_id);
+    }
+    const { results } = await this.db
+      .prepare(`SELECT * FROM plaque_update_requests WHERE ${where.join(' AND ')} ORDER BY created_at DESC`)
+      .bind(...values)
+      .all();
+    return results.map((r) => ({
+      ...r,
+      make_permanent: Boolean(r.make_permanent),
+      payment_required: Boolean(r.payment_required),
+      proposed_is_public: r.proposed_is_public === null || r.proposed_is_public === undefined ? null : Boolean(r.proposed_is_public),
+    }));
+  }
+
+  async updateUpdateRequest(id, patch) {
+    const allowedFields = [
+      'approval_status', 'reviewed_by', 'reviewed_at', 'rejection_reason',
+      'payment_status', 'payment_method', 'payment_reference',
+    ];
+    const sets = ["updated_at = datetime('now')"];
+    const values = [];
+    for (const key of allowedFields) {
+      if (patch[key] !== undefined) {
+        sets.push(`${key} = ?`);
+        values.push(patch[key]);
+      }
+    }
+    values.push(id);
+    await this.db
+      .prepare(`UPDATE plaque_update_requests SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...values)
+      .run();
+    return this.getUpdateRequestById(id);
+  }
+
+  async listPlaqueAuditLog(plaqueId) {
+    const { results } = await this.db
+      .prepare('SELECT * FROM plaque_audit_log WHERE plaque_id = ? ORDER BY created_at DESC, id DESC')
+      .bind(plaqueId)
+      .all();
+    return results.map((r) => ({
+      ...r,
+      details: r.details_json ? JSON.parse(r.details_json) : null,
+    }));
   }
 }

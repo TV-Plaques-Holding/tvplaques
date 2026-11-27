@@ -38,18 +38,23 @@ import CloseIcon from '@mui/icons-material/Close';
 import { PlaqueSelector } from '../SVGPlaqueCard';
 import {
   approvePlaque,
+  approveUpdateRequest,
   bulkUpdatePlaques,
   deleteScheduleRule,
   editPlaque,
+  fetchAdminPlaqueHistory,
   fetchAdminPlaques,
+  fetchAdminUpdateRequests,
   fetchScheduleRules,
   fetchTvConfigs,
   rejectPlaque,
+  rejectUpdateRequest,
   saveScheduleRule,
   saveTvConfig,
   unapprovePlaque,
   updatePlaquePayment,
   updatePlaqueVisibility,
+  updateUpdateRequestPayment,
 } from './apiClient';
 
 function formatEditPreviewDate(plaque) {
@@ -71,6 +76,10 @@ export default function AdminConsole() {
   const [signedInEmail, setSignedInEmail] = useState(() => window.sessionStorage?.getItem('bli_user_email') || '');
   const [authStatus, setAuthStatus] = useState('checking');
   const [plaques, setPlaques] = useState([]);
+  const [updateRequests, setUpdateRequests] = useState([]);
+  const [updatePayTarget, setUpdatePayTarget] = useState(null);
+  const [updatePayMethod, setUpdatePayMethod] = useState('zelle');
+  const [historyModal, setHistoryModal] = useState({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] });
   const [tvConfigs, setTvConfigs] = useState([]);
   const [scheduleRules, setScheduleRules] = useState([]);
   const [scheduleConflicts, setScheduleConflicts] = useState([]);
@@ -117,12 +126,14 @@ export default function AdminConsole() {
   const loadData = async () => {
     setError('');
     try {
-      const [pList, cList, schedData] = await Promise.all([
+      const [pList, updList, cList, schedData] = await Promise.all([
         fetchAdminPlaques({}, devEmail),
+        fetchAdminUpdateRequests('', devEmail),
         fetchTvConfigs(devEmail),
         fetchScheduleRules(devEmail),
       ]);
       setPlaques(pList);
+      setUpdateRequests(updList || []);
       setTvConfigs(cList);
       setScheduleRules(schedData.rules || []);
       setScheduleConflicts(schedData.conflicts || []);
@@ -590,6 +601,7 @@ export default function AdminConsole() {
               const pendingCount = plaques.filter((p) => p.approval_status === 'pending').length;
               const approvedCount = plaques.filter((p) => p.approval_status === 'approved').length;
               const rejectedCount = plaques.filter((p) => p.approval_status === 'rejected').length;
+              const pendingUpdates = updateRequests.filter((u) => u.approval_status === 'pending');
               const activeQuickView =
                 filterApproval.length === 1 ? filterApproval[0] : filterApproval.length === 0 ? 'all' : 'custom';
               const quickViews = [
@@ -599,23 +611,158 @@ export default function AdminConsole() {
                 { key: 'all', label: `All (${plaques.length})`, next: [] },
               ];
               return (
-                <Stack direction="row" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" alignItems="center">
-                  {quickViews.map((qv) => (
-                    <Button
-                      key={qv.key}
-                      size="small"
-                      variant={activeQuickView === qv.key ? 'contained' : 'outlined'}
-                      color={qv.key === 'pending' ? 'warning' : qv.key === 'approved' ? 'success' : qv.key === 'rejected' ? 'error' : 'primary'}
-                      onClick={() => {
-                        setFilterApproval(qv.next);
-                        setSelectedIds([]);
-                        setPage(0);
-                      }}
-                    >
-                      {qv.label}
-                    </Button>
-                  ))}
-                </Stack>
+                <>
+                  <Stack direction="row" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" alignItems="center">
+                    {quickViews.map((qv) => (
+                      <Button
+                        key={qv.key}
+                        size="small"
+                        variant={activeQuickView === qv.key ? 'contained' : 'outlined'}
+                        color={qv.key === 'pending' ? 'warning' : qv.key === 'approved' ? 'success' : qv.key === 'rejected' ? 'error' : 'primary'}
+                        onClick={() => {
+                          setFilterApproval(qv.next);
+                          setSelectedIds([]);
+                          setPage(0);
+                        }}
+                      >
+                        {qv.label}
+                      </Button>
+                    ))}
+                    {pendingUpdates.length > 0 && (
+                      <Chip
+                        size="small"
+                        color="info"
+                        label={`${pendingUpdates.length} Pending Update Request${pendingUpdates.length > 1 ? 's' : ''}`}
+                      />
+                    )}
+                  </Stack>
+
+                  {pendingUpdates.length > 0 && (activeQuickView === 'pending' || activeQuickView === 'all') && (
+                    <Paper variant="outlined" sx={{ p: 2, mb: 2, borderColor: 'info.main', bgcolor: '#f4f9ff' }}>
+                      <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
+                        Pending Plaque Update / Edit Requests ({pendingUpdates.length})
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
+                        Update requests remain separate from original plaques until approved and merged.
+                      </Typography>
+                      <Stack spacing={1.5}>
+                        {pendingUpdates.map((upd) => {
+                          const orig = upd.original_plaque || {};
+                          return (
+                            <Paper key={upd.id} variant="outlined" sx={{ p: 1.5, bgcolor: '#fff' }}>
+                              <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1.5} alignItems={{ md: 'center' }}>
+                                <Box>
+                                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mb: 0.5 }}>
+                                    <Chip size="small" color="info" label="UPDATE REQUEST" />
+                                    <Chip size="small" variant="outlined" label={upd.update_kind} />
+                                    <Typography variant="body2" fontWeight="bold">
+                                      {upd.id} → Plaque {upd.plaque_id}
+                                    </Typography>
+                                    <Chip
+                                      size="small"
+                                      label={`Payment: ${upd.payment_status}${upd.payment_method ? ` (${upd.payment_method})` : ''}`}
+                                      color={upd.payment_status === 'paid' || upd.payment_status === 'not_required' ? 'success' : 'warning'}
+                                    />
+                                  </Stack>
+                                  <Typography variant="caption" color="text.secondary" display="block">
+                                    Requester: {upd.requester_email} • Requested: {upd.created_at ? String(upd.created_at).slice(0, 16).replace('T', ' ') : '—'}
+                                  </Typography>
+                                  <Box sx={{ mt: 0.75, fontSize: '0.82rem' }}>
+                                    {upd.proposed_beneficiary !== null && upd.proposed_beneficiary !== undefined && upd.proposed_beneficiary !== orig.beneficiary && (
+                                      <div><strong>Beneficiary:</strong> {orig.beneficiary} → <strong>{upd.proposed_beneficiary}</strong></div>
+                                    )}
+                                    {upd.proposed_sponsor !== null && upd.proposed_sponsor !== undefined && upd.proposed_sponsor !== orig.sponsor && (
+                                      <div><strong>Sponsor:</strong> {orig.sponsor || '(none)'} → <strong>{upd.proposed_sponsor || '(none)'}</strong></div>
+                                    )}
+                                    {upd.extend_months > 0 && (
+                                      <div><strong>Extend Duration:</strong> +{upd.extend_months} month{upd.extend_months > 1 ? 's' : ''} (Current end: {orig.end_date || 'Permanent'} → {upd.proposed_end_date})</div>
+                                    )}
+                                    {upd.make_permanent && (
+                                      <div><strong>Convert to Permanent:</strong> {orig.end_date || orig.duration_kind} → <strong>Permanent</strong></div>
+                                    )}
+                                    {upd.proposed_is_public !== null && upd.proposed_is_public !== undefined && (
+                                      <div><strong>Visibility:</strong> {orig.is_public ? 'Public' : 'Hidden'} → <strong>{upd.proposed_is_public ? 'Public (On TV)' : 'Hidden'}</strong></div>
+                                    )}
+                                    {upd.notes && (
+                                      <div><strong>Notes:</strong> {upd.notes}</div>
+                                    )}
+                                  </Box>
+                                </Box>
+                                <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    onClick={() => {
+                                      setHistoryModal({ open: true, plaqueId: upd.plaque_id, loading: true, plaque: null, logs: [] });
+                                      fetchAdminPlaqueHistory(upd.plaque_id, devEmail)
+                                        .then((data) => setHistoryModal({ open: true, plaqueId: upd.plaque_id, loading: false, plaque: data.plaque, logs: data.history || [] }))
+                                        .catch((err) => {
+                                          setHistoryModal({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] });
+                                          setError(err.response?.data?.error || err.message);
+                                        });
+                                    }}
+                                  >
+                                    History
+                                  </Button>
+                                  {upd.payment_status === 'unpaid' && (
+                                    <Button
+                                      size="small"
+                                      variant="outlined"
+                                      onClick={() => {
+                                        setUpdatePayMethod('zelle');
+                                        setUpdatePayTarget(upd);
+                                      }}
+                                    >
+                                      Mark Paid
+                                    </Button>
+                                  )}
+                                  {upd.payment_status === 'paid' && (
+                                    <Button
+                                      size="small"
+                                      variant="outlined"
+                                      color="warning"
+                                      onClick={() =>
+                                        updateUpdateRequestPayment(upd.id, { payment_status: 'unpaid', payment_method: null }, devEmail)
+                                          .then(loadData)
+                                          .catch((err) => setError(err.response?.data?.error || err.message))
+                                      }
+                                    >
+                                      Mark Unpaid
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="small"
+                                    variant="contained"
+                                    onClick={() =>
+                                      approveUpdateRequest(upd.id, devEmail)
+                                        .then(loadData)
+                                        .catch((err) => setError(err.response?.data?.error || err.message))
+                                    }
+                                  >
+                                    Approve &amp; Merge
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    color="error"
+                                    onClick={() => {
+                                      const reason = window.prompt('Rejection reason (optional):') || '';
+                                      rejectUpdateRequest(upd.id, reason, devEmail)
+                                        .then(loadData)
+                                        .catch((err) => setError(err.response?.data?.error || err.message));
+                                    }}
+                                  >
+                                    Reject
+                                  </Button>
+                                </Stack>
+                              </Stack>
+                            </Paper>
+                          );
+                        })}
+                      </Stack>
+                    </Paper>
+                  )}
+                </>
               );
             })()}
             <Box
@@ -817,7 +964,24 @@ export default function AdminConsole() {
                         onChange={() => toggleSelectOne(p.id)}
                       />
                     </TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.id}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      <div>{p.id}</div>
+                      <Button
+                        size="small"
+                        sx={{ p: 0, minWidth: 0, fontSize: '0.7rem', textTransform: 'none' }}
+                        onClick={() => {
+                          setHistoryModal({ open: true, plaqueId: p.id, loading: true, plaque: null, logs: [] });
+                          fetchAdminPlaqueHistory(p.id, devEmail)
+                            .then((data) => setHistoryModal({ open: true, plaqueId: p.id, loading: false, plaque: data.plaque, logs: data.history || [] }))
+                            .catch((err) => {
+                              setHistoryModal({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] });
+                              setError(err.response?.data?.error || err.message);
+                            });
+                        }}
+                      >
+                        History
+                      </Button>
+                    </TableCell>
                     <TableCell sx={{ minWidth: 165 }}>
                       <div><strong>{p.beneficiary}</strong></div>
                       <div>{p.sponsor}</div>
@@ -1281,6 +1445,22 @@ export default function AdminConsole() {
           );
         })()}
         <DialogActions>
+          {editingPlaque && (
+            <Button
+              onClick={() => {
+                const pid = editingPlaque.id;
+                setHistoryModal({ open: true, plaqueId: pid, loading: true, plaque: null, logs: [] });
+                fetchAdminPlaqueHistory(pid, devEmail)
+                  .then((data) => setHistoryModal({ open: true, plaqueId: pid, loading: false, plaque: data.plaque, logs: data.history || [] }))
+                  .catch((err) => {
+                    setHistoryModal({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] });
+                    setError(err.response?.data?.error || err.message);
+                  });
+              }}
+            >
+              View History
+            </Button>
+          )}
           <Button onClick={() => setEditingPlaque(null)}>Cancel</Button>
           <Button variant="contained" onClick={handleSaveEdit}>Save Changes</Button>
         </DialogActions>
@@ -1503,6 +1683,82 @@ export default function AdminConsole() {
           </Stack>
         </Box>
       </Popover>
+
+      <Dialog open={Boolean(updatePayTarget)} onClose={() => setUpdatePayTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Mark Update Request {updatePayTarget?.id} Paid</DialogTitle>
+        <DialogContent>
+          <FormControl fullWidth sx={{ mt: 1 }}>
+            <InputLabel>Payment Method</InputLabel>
+            <Select
+              label="Payment Method"
+              value={updatePayMethod}
+              onChange={(e) => setUpdatePayMethod(e.target.value)}
+            >
+              <MenuItem value="zelle">Zelle</MenuItem>
+              <MenuItem value="check">Check</MenuItem>
+              <MenuItem value="cash">Cash</MenuItem>
+              <MenuItem value="other">Other</MenuItem>
+            </Select>
+          </FormControl>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUpdatePayTarget(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            onClick={() => {
+              const target = updatePayTarget;
+              setUpdatePayTarget(null);
+              updateUpdateRequestPayment(target.id, { payment_status: 'paid', payment_method: updatePayMethod }, devEmail)
+                .then(loadData)
+                .catch((err) => setError(err.response?.data?.error || err.message));
+            }}
+          >
+            Confirm Paid
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={historyModal.open} onClose={() => setHistoryModal({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] })} maxWidth="md" fullWidth>
+        <DialogTitle>Modification History — {historyModal.plaqueId}</DialogTitle>
+        <DialogContent>
+          {historyModal.loading ? (
+            <Typography variant="body2">Loading history...</Typography>
+          ) : historyModal.logs.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">No audit history recorded for this plaque.</Typography>
+          ) : (
+            <Stack spacing={1.5} sx={{ mt: 1 }}>
+              {historyModal.logs.map((entry) => {
+                let detailsObj = null;
+                try {
+                  detailsObj = entry.details ? JSON.parse(entry.details) : null;
+                } catch {
+                  detailsObj = entry.details;
+                }
+                return (
+                  <Paper key={entry.id} variant="outlined" sx={{ p: 1.5 }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
+                      <Chip size="small" label={entry.action} color={entry.action === 'update_merged' ? 'info' : 'default'} />
+                      <Typography variant="caption" color="text.secondary">
+                        {entry.actor_email || 'system'} • {entry.created_at ? String(entry.created_at).slice(0, 19).replace('T', ' ') : ''}
+                      </Typography>
+                    </Stack>
+                    {detailsObj && typeof detailsObj === 'object' ? (
+                      <Box component="pre" sx={{ m: 0, mt: 0.5, fontSize: '0.75rem', whiteSpace: 'pre-wrap', bgcolor: '#fafafa', p: 1, borderRadius: 1 }}>
+                        {JSON.stringify(detailsObj, null, 2)}
+                      </Box>
+                    ) : detailsObj ? (
+                      <Typography variant="body2">{String(detailsObj)}</Typography>
+                    ) : null}
+                  </Paper>
+                );
+              })}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setHistoryModal({ open: false, plaqueId: '', loading: false, plaque: null, logs: [] })}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   );
 }

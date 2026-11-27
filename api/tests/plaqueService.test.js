@@ -18,6 +18,10 @@ import {
   editPlaque,
   bulkUpdatePlaques,
   getTvFeed,
+  submitPlaqueUpdateRequest,
+  approvePlaqueUpdateRequest,
+  updateUpdateRequestPayment,
+  getPlaqueHistory,
   ServiceError,
 } from '../src/services/plaqueService.js';
 
@@ -285,4 +289,84 @@ test('bulkUpdatePlaques approves, hides, and marks paid across multiple IDs', as
   assert.equal((await repo.getPlaqueById(r1.plaque.id)).payment_status, 'paid');
   await bulkUpdatePlaques(repo, { ids: [r1.plaque.id], action: 'mark_unpaid', actorEmail: 'admin@bodhilight.org' });
   assert.equal((await repo.getPlaqueById(r1.plaque.id)).payment_status, 'unpaid');
+});
+
+test('User plaque update requests stay separate until approved, track payment, merge, and log history', async () => {
+  const repo = new InMemoryPlaqueRepository();
+  const created = await submitPlaqueRequest(repo, {
+    requester_email: 'member@example.com',
+    type_key: 'mmb',
+    beneficiary: 'Original Name',
+    sponsor: 'Original Sponsor',
+    duration_kind: 'months',
+    months: 1,
+    start_date: '2026-11-26',
+    locations: ['DTT'],
+  });
+  await approvePlaque(repo, created.plaque.id, 'admin@bodhilight.org');
+
+  // 1. Name correction + extend 2 months
+  const req1 = await submitPlaqueUpdateRequest(repo, created.plaque.id, 'member@example.com', {
+    proposed_beneficiary: 'Corrected Name',
+    extend_months: 2,
+    notes: 'Fix typo and add 2 months',
+  });
+  assert.equal(req1.approval_status, 'pending');
+  assert.equal(req1.payment_status, 'unpaid');
+
+  // Original plaque remains unchanged while update request is pending
+  const beforeMerge = await repo.getPlaqueById(created.plaque.id);
+  assert.equal(beforeMerge.beneficiary, 'Original Name');
+  assert.equal(beforeMerge.end_date, '2026-12-25');
+
+  // Track update request payment separately
+  await updateUpdateRequestPayment(repo, req1.id, 'admin@bodhilight.org', {
+    payment_status: 'paid',
+    payment_method: 'zelle',
+  });
+  assert.equal((await repo.getUpdateRequestById(req1.id)).payment_status, 'paid');
+
+  // Approve & merge
+  const merged = await approvePlaqueUpdateRequest(repo, req1.id, 'admin@bodhilight.org');
+  assert.equal(merged.plaque.beneficiary, 'Corrected Name');
+  assert.equal(merged.plaque.end_date, '2027-02-25');
+
+  // 2. Request Hide (no payment required) & approve
+  const reqHide = await submitPlaqueUpdateRequest(repo, created.plaque.id, 'member@example.com', {
+    proposed_is_public: false,
+    notes: 'Temporarily hide',
+  });
+  assert.equal(reqHide.update_kind, 'hide');
+  assert.equal(reqHide.payment_status, 'not_required');
+  const mergedHide = await approvePlaqueUpdateRequest(repo, reqHide.id, 'admin@bodhilight.org');
+  assert.equal(mergedHide.plaque.is_public, false);
+
+  // 3. Request Unhide & approve
+  const reqUnhide = await submitPlaqueUpdateRequest(repo, created.plaque.id, 'member@example.com', {
+    proposed_is_public: true,
+    notes: 'Show again',
+  });
+  assert.equal(reqUnhide.update_kind, 'unhide');
+  const mergedUnhide = await approvePlaqueUpdateRequest(repo, reqUnhide.id, 'admin@bodhilight.org');
+  assert.equal(mergedUnhide.plaque.is_public, true);
+
+  // 4. Convert to permanent
+  const req2 = await submitPlaqueUpdateRequest(repo, created.plaque.id, 'member@example.com', {
+    make_permanent: true,
+    notes: 'Upgrade to permanent',
+  });
+  assert.equal(req2.update_kind, 'make_permanent');
+  const mergedPerm = await approvePlaqueUpdateRequest(repo, req2.id, 'admin@bodhilight.org');
+  assert.equal(mergedPerm.plaque.duration_kind, 'permanent');
+  assert.equal(mergedPerm.plaque.end_date, null);
+
+  // Modification history contains update_requested and update_merged with before/after
+  const history = await getPlaqueHistory(repo, created.plaque.id, 'member@example.com', false);
+  const actions = history.history.map((h) => h.action);
+  assert.ok(actions.includes('update_requested'));
+  assert.ok(actions.includes('update_merged'));
+  const mergeLog = history.history.find((h) => h.action === 'update_merged');
+  const details = typeof mergeLog.details === 'string' ? JSON.parse(mergeLog.details) : mergeLog.details;
+  assert.ok(details.before);
+  assert.ok(details.after);
 });

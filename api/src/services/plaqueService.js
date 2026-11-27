@@ -238,6 +238,7 @@ export async function approvePlaque(repo, plaqueId, actorEmail, { overrideVolunt
     approval_status: 'approved',
     approved_by: actorEmail,
     approved_at: new Date().toISOString(),
+    rejection_reason: null,
     volunteer_limit_overridden: isOverLimit && overrideVolunteerLimit,
   });
 
@@ -284,6 +285,7 @@ export async function unapprovePlaque(repo, plaqueId, actorEmail) {
     approval_status: 'pending',
     approved_by: null,
     approved_at: null,
+    rejection_reason: null,
   });
 
   await repo.appendAuditLog({
@@ -413,6 +415,215 @@ export async function bulkUpdatePlaques(repo, { ids, action, actorEmail, payment
     }
   }
   return results;
+}
+
+function addMonthsToIso(dateIso, months) {
+  const d = new Date(`${dateIso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) throw new ServiceError(400, 'Invalid base date for extension.');
+  d.setUTCMonth(d.getUTCMonth() + Number(months));
+  return d.toISOString().slice(0, 10);
+}
+
+export async function submitPlaqueUpdateRequest(repo, plaqueId, requesterEmail, payload) {
+  const email = normalizeEmail(requesterEmail);
+  const plaque = await repo.getPlaqueById(plaqueId);
+  if (!plaque) throw new ServiceError(404, 'Plaque not found.');
+  if (plaque.requester_email !== email) {
+    throw new ServiceError(403, 'You can only request updates for your own plaques.');
+  }
+
+  const proposedBeneficiary = payload.proposed_beneficiary !== undefined ? String(payload.proposed_beneficiary).trim() : null;
+  const proposedSponsor = payload.proposed_sponsor !== undefined ? String(payload.proposed_sponsor).trim() : null;
+  const extendMonths = payload.extend_months ? Number(payload.extend_months) : null;
+  const makePermanent = Boolean(payload.make_permanent);
+  const proposedIsPublic =
+    payload.proposed_is_public === undefined || payload.proposed_is_public === null
+      ? null
+      : Boolean(payload.proposed_is_public);
+
+  const hasNameChange =
+    (proposedBeneficiary !== null && proposedBeneficiary !== plaque.beneficiary) ||
+    (proposedSponsor !== null && proposedSponsor !== plaque.sponsor);
+  const hasExtend = Boolean(extendMonths && extendMonths > 0);
+  const hasVisibilityChange = proposedIsPublic !== null && proposedIsPublic !== Boolean(plaque.is_public);
+
+  if (!hasNameChange && !hasExtend && !makePermanent && !hasVisibilityChange) {
+    throw new ServiceError(400, 'Please specify a name correction, date extension, permanent upgrade, or hide/unhide request.');
+  }
+  if (makePermanent && plaque.end_date === null) {
+    throw new ServiceError(400, 'This plaque is already permanent.');
+  }
+  if (hasExtend && plaque.end_date === null && !makePermanent) {
+    throw new ServiceError(400, 'Permanent plaques cannot be extended.');
+  }
+  if (hasExtend && (!Number.isInteger(extendMonths) || extendMonths < 1 || extendMonths > 60)) {
+    throw new ServiceError(400, 'extend_months must be an integer between 1 and 60.');
+  }
+
+  let proposedEndDate = null;
+  if (hasExtend && !makePermanent && plaque.end_date) {
+    proposedEndDate = addMonthsToIso(plaque.end_date, extendMonths);
+  }
+
+  const kinds = [];
+  if (hasNameChange) kinds.push('correction');
+  if (hasExtend) kinds.push('extend');
+  if (makePermanent) kinds.push('make_permanent');
+  if (hasVisibilityChange) kinds.push(proposedIsPublic ? 'unhide' : 'hide');
+  const updateKind = kinds.length > 1 ? 'combined' : kinds[0];
+
+  const paymentRequired = hasExtend || makePermanent;
+  const id = `UPD-${Date.now()}-${crypto.randomInt(100, 999)}`;
+
+  const created = await repo.createUpdateRequest({
+    id,
+    plaque_id: plaque.id,
+    requester_email: email,
+    update_kind: updateKind,
+    proposed_beneficiary: hasNameChange && proposedBeneficiary !== null ? proposedBeneficiary : null,
+    proposed_sponsor: hasNameChange && proposedSponsor !== null ? proposedSponsor : null,
+    extend_months: hasExtend ? extendMonths : null,
+    make_permanent: makePermanent,
+    proposed_end_date: proposedEndDate,
+    proposed_is_public: hasVisibilityChange ? proposedIsPublic : null,
+    notes: String(payload.notes || '').trim() || null,
+    payment_required: paymentRequired,
+    payment_status: paymentRequired ? 'unpaid' : 'not_required',
+    approval_status: 'pending',
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: plaque.id,
+    actor_email: email,
+    action: 'update_requested',
+    details: { update_request_id: created.id, update_kind: updateKind },
+  });
+
+  return created;
+}
+
+export async function listAdminUpdateRequests(repo, filters = {}) {
+  const rows = await repo.listUpdateRequests(filters);
+  const plaqueCache = new Map();
+  const enriched = [];
+  for (const r of rows) {
+    if (!plaqueCache.has(r.plaque_id)) {
+      plaqueCache.set(r.plaque_id, await repo.getPlaqueById(r.plaque_id));
+    }
+    enriched.push({ ...r, original_plaque: plaqueCache.get(r.plaque_id) });
+  }
+  return enriched;
+}
+
+export async function approvePlaqueUpdateRequest(repo, updateRequestId, actorEmail) {
+  const upd = await repo.getUpdateRequestById(updateRequestId);
+  if (!upd) throw new ServiceError(404, 'Update request not found.');
+  if (upd.approval_status === 'approved') {
+    throw new ServiceError(409, 'Update request has already been approved.');
+  }
+
+  const plaque = await repo.getPlaqueById(upd.plaque_id);
+  if (!plaque) throw new ServiceError(404, 'Original plaque not found.');
+
+  const before = {
+    beneficiary: plaque.beneficiary,
+    sponsor: plaque.sponsor,
+    duration_kind: plaque.duration_kind,
+    end_date: plaque.end_date,
+    is_public: plaque.is_public,
+  };
+
+  const mergePatch = {};
+  if (upd.proposed_beneficiary !== null) mergePatch.beneficiary = upd.proposed_beneficiary;
+  if (upd.proposed_sponsor !== null) mergePatch.sponsor = upd.proposed_sponsor;
+  if (upd.make_permanent) {
+    mergePatch.duration_kind = 'permanent';
+    mergePatch.end_date = null;
+  } else if (upd.extend_months && plaque.end_date) {
+    mergePatch.end_date = addMonthsToIso(plaque.end_date, upd.extend_months);
+  } else if (upd.proposed_end_date) {
+    mergePatch.end_date = upd.proposed_end_date;
+  }
+  if (upd.proposed_is_public !== null && upd.proposed_is_public !== undefined) {
+    mergePatch.is_public = Boolean(upd.proposed_is_public);
+  }
+
+  const updatedPlaque = await repo.updatePlaque(plaque.id, mergePatch);
+  const updatedReq = await repo.updateUpdateRequest(upd.id, {
+    approval_status: 'approved',
+    reviewed_by: actorEmail,
+    reviewed_at: new Date().toISOString(),
+    rejection_reason: null,
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: plaque.id,
+    actor_email: actorEmail,
+    action: 'update_merged',
+    details: {
+      update_request_id: upd.id,
+      update_kind: upd.update_kind,
+      payment_status: upd.payment_status,
+      before,
+      after: {
+        beneficiary: updatedPlaque.beneficiary,
+        sponsor: updatedPlaque.sponsor,
+        duration_kind: updatedPlaque.duration_kind,
+        end_date: updatedPlaque.end_date,
+        is_public: updatedPlaque.is_public,
+      },
+    },
+  });
+
+  return { updateRequest: updatedReq, plaque: updatedPlaque };
+}
+
+export async function rejectPlaqueUpdateRequest(repo, updateRequestId, actorEmail, reason = '') {
+  const upd = await repo.getUpdateRequestById(updateRequestId);
+  if (!upd) throw new ServiceError(404, 'Update request not found.');
+
+  const updatedReq = await repo.updateUpdateRequest(upd.id, {
+    approval_status: 'rejected',
+    reviewed_by: actorEmail,
+    reviewed_at: new Date().toISOString(),
+    rejection_reason: reason || null,
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: upd.plaque_id,
+    actor_email: actorEmail,
+    action: 'update_rejected',
+    details: { update_request_id: upd.id, reason },
+  });
+
+  return updatedReq;
+}
+
+export async function updateUpdateRequestPayment(repo, updateRequestId, actorEmail, paymentData) {
+  const upd = await repo.getUpdateRequestById(updateRequestId);
+  if (!upd) throw new ServiceError(404, 'Update request not found.');
+
+  const updatedReq = await repo.updateUpdateRequest(upd.id, {
+    payment_status: paymentData.payment_status,
+    payment_method: paymentData.payment_method ?? null,
+    payment_reference: paymentData.payment_reference ?? null,
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: upd.plaque_id,
+    actor_email: actorEmail,
+    action: 'update_payment_updated',
+    details: { update_request_id: upd.id, ...paymentData },
+  });
+
+  return updatedReq;
+}
+
+export async function getPlaqueHistory(repo, plaqueId) {
+  const plaque = await repo.getPlaqueById(plaqueId);
+  if (!plaque) throw new ServiceError(404, 'Plaque not found.');
+  const history = await repo.listPlaqueAuditLog(plaqueId);
+  return { plaque, history };
 }
 
 function toLegacyDate(isoDate) {

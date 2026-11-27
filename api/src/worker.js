@@ -13,6 +13,12 @@ import {
   setPlaqueVisibility,
   editPlaque,
   bulkUpdatePlaques,
+  submitPlaqueUpdateRequest,
+  listAdminUpdateRequests,
+  approvePlaqueUpdateRequest,
+  rejectPlaqueUpdateRequest,
+  updateUpdateRequestPayment,
+  getPlaqueHistory,
   getTvFeed,
 } from './services/plaqueService.js';
 import {
@@ -48,7 +54,7 @@ async function verifyGoogleIdToken(idToken, expectedClientId) {
   return normalizeEmail(info.email);
 }
 
-async function requireWorkerApprover(request, repo, env, allowedRoles = ['approver', 'treasurer', 'admin']) {
+async function requireAuthenticatedEmail(request, env) {
   const cfEmail = request.headers.get('cf-access-authenticated-user-email');
   const devEmail = (!env.DB || env.ALLOW_DEV_AUTH === 'true') ? request.headers.get('x-dev-email') : null;
   let bearerEmail = null;
@@ -62,6 +68,11 @@ async function requireWorkerApprover(request, repo, env, allowedRoles = ['approv
   if (!email) {
     throw new ServiceError(401, 'Authentication required (Google Sign-In).');
   }
+  return email;
+}
+
+async function requireWorkerApprover(request, repo, env, allowedRoles = ['approver', 'treasurer', 'admin']) {
+  const email = await requireAuthenticatedEmail(request, env);
   const user = await repo.getApproverUser(email);
   if (!user || !allowedRoles.includes(user.role)) {
     throw new ServiceError(403, `Access denied for ${email}.`);
@@ -96,6 +107,33 @@ export default {
         const body = await request.json();
         const result = await submitPlaqueRequest(repo, body, emailService);
         return json(201, result, env);
+      }
+
+      if (request.method === 'GET' && path === '/api/my/plaques') {
+        const email = await requireAuthenticatedEmail(request, env);
+        const [plaques, updateRequests] = await Promise.all([
+          repo.listPlaquesByEmail(email),
+          repo.listUpdateRequests({ requester_email: email }),
+        ]);
+        return json(200, { email, plaques, updateRequests }, env);
+      }
+
+      const myUpdMatch = path.match(/^\/api\/my\/plaques\/([^/]+)\/update-requests$/);
+      if (request.method === 'POST' && myUpdMatch) {
+        const email = await requireAuthenticatedEmail(request, env);
+        const body = await request.json();
+        const updateRequest = await submitPlaqueUpdateRequest(repo, myUpdMatch[1], email, body);
+        return json(201, { updateRequest }, env);
+      }
+
+      const myHistMatch = path.match(/^\/api\/my\/plaques\/([^/]+)\/history$/);
+      if (request.method === 'GET' && myHistMatch) {
+        const email = await requireAuthenticatedEmail(request, env);
+        const data = await getPlaqueHistory(repo, myHistMatch[1]);
+        if (data.plaque.requester_email !== email) {
+          return json(403, { error: 'Access denied' }, env);
+        }
+        return json(200, data, env);
       }
 
       if (request.method === 'GET' && path === '/api/tv/feed') {
@@ -219,6 +257,43 @@ export default {
         }
         await repo.deleteScheduleRule(schedDelMatch[1]);
         return json(200, { deleted: schedDelMatch[1] }, env);
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/update-requests') {
+        await requireWorkerApprover(request, repo, env);
+        const approvalStatus = url.searchParams.get('approval_status') || undefined;
+        const updateRequests = await listAdminUpdateRequests(repo, { approval_status: approvalStatus });
+        return json(200, { updateRequests }, env);
+      }
+
+      const updApproveMatch = path.match(/^\/api\/admin\/update-requests\/([^/]+)\/approve$/);
+      if (request.method === 'PATCH' && updApproveMatch) {
+        const user = await requireWorkerApprover(request, repo, env);
+        const result = await approvePlaqueUpdateRequest(repo, updApproveMatch[1], user.email);
+        return json(200, result, env);
+      }
+
+      const updRejectMatch = path.match(/^\/api\/admin\/update-requests\/([^/]+)\/reject$/);
+      if (request.method === 'PATCH' && updRejectMatch) {
+        const user = await requireWorkerApprover(request, repo, env);
+        const body = await request.json().catch(() => ({}));
+        const updateRequest = await rejectPlaqueUpdateRequest(repo, updRejectMatch[1], user.email, body.reason || '');
+        return json(200, { updateRequest }, env);
+      }
+
+      const updPayMatch = path.match(/^\/api\/admin\/update-requests\/([^/]+)\/payment$/);
+      if (request.method === 'PATCH' && updPayMatch) {
+        const user = await requireWorkerApprover(request, repo, env, ['treasurer', 'admin', 'approver']);
+        const body = await request.json();
+        const updateRequest = await updateUpdateRequestPayment(repo, updPayMatch[1], user.email, body);
+        return json(200, { updateRequest }, env);
+      }
+
+      const adminHistMatch = path.match(/^\/api\/admin\/plaques\/([^/]+)\/history$/);
+      if (request.method === 'GET' && adminHistMatch) {
+        await requireWorkerApprover(request, repo, env);
+        const data = await getPlaqueHistory(repo, adminHistMatch[1]);
+        return json(200, data, env);
       }
 
       if (request.method === 'POST' && path === '/api/webhooks/payment') {
