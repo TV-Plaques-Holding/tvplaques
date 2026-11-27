@@ -107,16 +107,23 @@ export class D1PlaqueRepository {
 
   async updatePlaque(id, patch) {
     const allowedFields = [
+      'beneficiary', 'sponsor', 'type_key', 'locations_json',
       'approval_status', 'approved_by', 'approved_at', 'rejection_reason',
       'volunteer_limit_overridden', 'payment_status', 'payment_method',
       'payment_reference', 'amount_cents', 'is_public', 'start_date', 'end_date',
+      'requester_name', 'requester_email', 'requester_phone', 'media_url',
     ];
+    const normalizedPatch = { ...patch };
+    if (normalizedPatch.locations !== undefined) {
+      normalizedPatch.locations_json = JSON.stringify(normalizedPatch.locations || []);
+      delete normalizedPatch.locations;
+    }
     const sets = ["updated_at = datetime('now')"];
     const values = [];
     for (const key of allowedFields) {
-      if (patch[key] !== undefined) {
+      if (normalizedPatch[key] !== undefined) {
         sets.push(`${key} = ?`);
-        values.push(typeof patch[key] === 'boolean' ? (patch[key] ? 1 : 0) : patch[key]);
+        values.push(typeof normalizedPatch[key] === 'boolean' ? (normalizedPatch[key] ? 1 : 0) : normalizedPatch[key]);
       }
     }
     values.push(id);
@@ -217,5 +224,56 @@ export class D1PlaqueRepository {
       .prepare('INSERT INTO plaque_audit_log (plaque_id, actor_email, action, details_json) VALUES (?, ?, ?, ?)')
       .bind(entry.plaque_id, entry.actor_email, entry.action, entry.details ? JSON.stringify(entry.details) : null)
       .run();
+  }
+
+  async listScheduleRules() {
+    const { results } = await this.db
+      .prepare('SELECT * FROM display_schedule_rules ORDER BY rule_scope DESC, start_date ASC')
+      .all();
+    return results.map((r) => ({
+      ...r,
+      days_of_week: r.days_of_week_json ? JSON.parse(r.days_of_week_json) : null,
+      is_active: Boolean(r.is_active),
+    }));
+  }
+
+  async upsertScheduleRule(rule) {
+    await this.db
+      .prepare(
+        `INSERT INTO display_schedule_rules (
+          id, name, rule_scope, repeat_kind, days_of_week_json,
+          start_date, end_date, on_time, off_time, is_active, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          rule_scope = excluded.rule_scope,
+          repeat_kind = excluded.repeat_kind,
+          days_of_week_json = excluded.days_of_week_json,
+          start_date = excluded.start_date,
+          end_date = excluded.end_date,
+          on_time = excluded.on_time,
+          off_time = excluded.off_time,
+          is_active = excluded.is_active,
+          updated_at = datetime('now')`
+      )
+      .bind(
+        rule.id,
+        rule.name,
+        rule.rule_scope,
+        rule.repeat_kind,
+        rule.days_of_week ? JSON.stringify(rule.days_of_week) : null,
+        rule.start_date,
+        rule.end_date,
+        rule.on_time,
+        rule.off_time,
+        rule.is_active ? 1 : 0
+      )
+      .run();
+    const rows = await this.listScheduleRules();
+    return rows.find((r) => r.id === rule.id);
+  }
+
+  async deleteScheduleRule(id) {
+    await this.db.prepare('DELETE FROM display_schedule_rules WHERE id = ?').bind(id).run();
   }
 }

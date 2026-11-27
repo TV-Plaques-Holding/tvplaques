@@ -7,6 +7,7 @@ import {
   Container,
   FormControl,
   FormControlLabel,
+  Grid,
   InputLabel,
   MenuItem,
   Paper,
@@ -15,18 +16,57 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { PlaqueSelector } from '../SVGPlaqueCard';
 import { fetchPublicMetadata, submitPlaqueRequest } from './apiClient';
 
 const FALLBACK_TYPES = [
-  { type_key: 'mmb', display_name: 'Medicine Master Buddha (MMB)' },
-  { type_key: 'rebirth', display_name: 'Rebirth' },
-  { type_key: 'ayw', display_name: 'As You Wish (RuYi)' },
-  { type_key: 'wmmb', display_name: 'Large Medicine Master Buddha (W-MMB)' },
-  { type_key: 'wrebirth', display_name: 'Large Rebirth (W-Rebirth)' },
+  { type_key: 'mmb', display_name: 'Medicine Master Buddha (MMB)', svg_template_key: 'mmb' },
+  { type_key: 'rebirth', display_name: 'Rebirth', svg_template_key: 'rebirth' },
+  { type_key: 'ayw', display_name: 'As You Wish (RuYi)', svg_template_key: 'ayw' },
+  { type_key: 'wmmb', display_name: 'Large Medicine Master Buddha (W-MMB)', svg_template_key: 'wmmb' },
+  { type_key: 'wrebirth', display_name: 'Large Rebirth (W-Rebirth)', svg_template_key: 'wrebirth' },
 ];
 
-export default function RequestPortal() {
+const REBIRTH_PRESETS = {
+  'rebirth:past_creditors': { type_key: 'rebirth', beneficiary: 'Past Creditors', label: 'Rebirth - Past Creditors' },
+  'rebirth:ancestors': { type_key: 'rebirth', beneficiary: 'Ancestors', label: 'Rebirth - Ancestors' },
+};
+
+function formatPreviewDate(isEventMode, selectedEvent, form) {
+  if (isEventMode && selectedEvent) {
+    return selectedEvent.name;
+  }
+  if (form.duration_kind === 'permanent') {
+    return 'P-PREVIEW';
+  }
+  if (!form.start_date) return '';
+  const start = new Date(`${form.start_date}T00:00:00Z`);
+  if (Number.isNaN(start.getTime())) return '';
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + Number(form.months || 1));
+  end.setUTCDate(end.getUTCDate() - 1);
+  const fmt = (d) =>
+    `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  return `${fmt(start)}-${fmt(end)}`;
+}
+
+function getLocalTodayIso() {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export default function RequestPortal({ mode = 'request' }) {
+  const isEventMode = mode === 'event';
+  const queryParams = new URLSearchParams(window.location.search);
+  const urlEventId = queryParams.get('eventId') || queryParams.get('event') || '';
+
   const [metadata, setMetadata] = useState({ plaqueTypes: FALLBACK_TYPES, events: [], temples: ['DTT', 'GF', 'WMT'] });
+  const [metadataLoaded, setMetadataLoaded] = useState(false);
+  const [selectedTypeChoice, setSelectedTypeChoice] = useState('mmb');
+  const [hideSponsor, setHideSponsor] = useState(false);
   const [form, setForm] = useState({
     requester_name: '',
     requester_email: '',
@@ -35,12 +75,10 @@ export default function RequestPortal() {
     beneficiary: '',
     sponsor: '',
     locations: ['DTT'],
-    duration_kind: 'months',
+    duration_kind: isEventMode ? 'event' : 'months',
     months: 1,
-    days: 7,
-    start_date: new Date().toISOString().slice(0, 10),
-    end_date: '',
-    event_id: '',
+    start_date: getLocalTodayIso(),
+    event_id: urlEventId,
     is_volunteer_free: false,
     is_public: true,
   });
@@ -50,11 +88,56 @@ export default function RequestPortal() {
 
   useEffect(() => {
     fetchPublicMetadata()
-      .then((data) => setMetadata(data))
+      .then((data) => {
+        setMetadata(data);
+        setMetadataLoaded(true);
+      })
       .catch(() => {
-        // Keep fallback types when API is offline in local static preview
+        setMetadataLoaded(true);
       });
   }, []);
+
+  const selectedEvent = isEventMode
+    ? metadata.events.find((ev) => String(ev.id) === String(urlEventId)) || null
+    : null;
+
+  useEffect(() => {
+    if (isEventMode && selectedEvent) {
+      setForm((prev) => ({
+        ...prev,
+        duration_kind: 'event',
+        event_id: String(selectedEvent.id),
+        start_date: selectedEvent.start_date,
+        locations: selectedEvent.location_override ? [selectedEvent.location_override] : prev.locations,
+      }));
+    }
+  }, [isEventMode, selectedEvent]);
+
+  const preset = REBIRTH_PRESETS[selectedTypeChoice] || null;
+  const isPresetBeneficiary = Boolean(preset);
+
+  const handleTypeChange = (choice) => {
+    setSelectedTypeChoice(choice);
+    const nextPreset = REBIRTH_PRESETS[choice];
+    if (nextPreset) {
+      setForm((prev) => ({
+        ...prev,
+        type_key: nextPreset.type_key,
+        beneficiary: nextPreset.beneficiary,
+      }));
+    } else {
+      setForm((prev) => ({
+        ...prev,
+        type_key: choice,
+        beneficiary: isPresetBeneficiary ? '' : prev.beneficiary,
+      }));
+    }
+  };
+
+  const trimmedBeneficiary = form.beneficiary.trim();
+  const trimmedSponsor = form.sponsor.trim();
+  const displaySponsor =
+    hideSponsor || (!isPresetBeneficiary && trimmedSponsor === trimmedBeneficiary) ? '' : trimmedSponsor;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -64,7 +147,10 @@ export default function RequestPortal() {
     try {
       const payload = {
         ...form,
-        event_id: form.event_id ? Number(form.event_id) : null,
+        beneficiary: trimmedBeneficiary,
+        sponsor: displaySponsor,
+        duration_kind: isEventMode ? 'event' : form.duration_kind,
+        event_id: isEventMode && selectedEvent ? Number(selectedEvent.id) : null,
       };
       const res = await submitPlaqueRequest(payload);
       setResult(res);
@@ -76,6 +162,7 @@ export default function RequestPortal() {
   };
 
   const toggleLocation = (loc) => {
+    if (isEventMode && selectedEvent?.location_override) return;
     setForm((prev) => ({
       ...prev,
       locations: prev.locations.includes(loc)
@@ -84,15 +171,35 @@ export default function RequestPortal() {
     }));
   };
 
+  const selectedTypeMeta = metadata.plaqueTypes.find((t) => t.type_key === form.type_key);
+  const svgTemplateKey = selectedTypeMeta?.svg_template_key || form.type_key;
+  const previewItem = {
+    id: 'PREVIEW',
+    beneficiary: trimmedBeneficiary || 'Beneficiary Name',
+    sponsor: displaySponsor,
+    type: svgTemplateKey,
+    dateString: formatPreviewDate(isEventMode, selectedEvent, form),
+    targetHeight: 360,
+    beneficiaryTextSize: svgTemplateKey.startsWith('w') ? 38 : 26,
+    sponsorTextSize: svgTemplateKey.startsWith('w') ? 24 : 18,
+    dateStringSize: 10,
+  };
+
   return (
-    <Container maxWidth="md" sx={{ py: 4 }}>
+    <Container maxWidth="lg" sx={{ py: 4 }}>
       <Paper sx={{ p: 4 }}>
         <Typography variant="h4" gutterBottom>
-          BLI Plaque Request Portal (v2)
+          {isEventMode ? 'Dharma Assembly / Event Plaque Request' : 'BLI Plaque Request Portal'}
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
           All requests require Sangha approval before appearing on temple TVs.
         </Typography>
+
+        {isEventMode && metadataLoaded && !selectedEvent && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            No active event found for this link (eventId={urlEventId || 'missing'}). Please check your event URL with the temple.
+          </Alert>
+        )}
 
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {result && (
@@ -106,185 +213,208 @@ export default function RequestPortal() {
           </Alert>
         )}
 
-        <Box component="form" onSubmit={handleSubmit}>
-          <Stack spacing={2.5}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                required
-                fullWidth
-                type="email"
-                label="Requester Email"
-                value={form.requester_email}
-                onChange={(e) => setForm({ ...form, requester_email: e.target.value })}
-              />
-              <TextField
-                fullWidth
-                label="Requester Name"
-                value={form.requester_name}
-                onChange={(e) => setForm({ ...form, requester_name: e.target.value })}
-              />
-              <TextField
-                fullWidth
-                label="Phone (Optional)"
-                value={form.requester_phone}
-                onChange={(e) => setForm({ ...form, requester_phone: e.target.value })}
-              />
-            </Stack>
-
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormControl fullWidth>
-                <InputLabel>Plaque Type</InputLabel>
-                <Select
-                  label="Plaque Type"
-                  value={form.type_key}
-                  onChange={(e) => setForm({ ...form, type_key: e.target.value })}
-                >
-                  {metadata.plaqueTypes.map((t) => (
-                    <MenuItem key={t.type_key} value={t.type_key}>
-                      {t.display_name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              <FormControl fullWidth>
-                <InputLabel>Duration</InputLabel>
-                <Select
-                  label="Duration"
-                  value={form.duration_kind}
-                  onChange={(e) => setForm({ ...form, duration_kind: e.target.value })}
-                >
-                  <MenuItem value="months">Months</MenuItem>
-                  <MenuItem value="days">Specific Days</MenuItem>
-                  <MenuItem value="date_range">Custom Date Range</MenuItem>
-                  <MenuItem value="permanent">Permanent</MenuItem>
-                  <MenuItem value="event">Dharma Assembly / Event</MenuItem>
-                </Select>
-              </FormControl>
-            </Stack>
-
-            {form.duration_kind === 'months' && (
-              <TextField
-                type="number"
-                label="Number of Months"
-                inputProps={{ min: 1, max: 60 }}
-                value={form.months}
-                onChange={(e) => setForm({ ...form, months: Number(e.target.value) })}
-              />
-            )}
-
-            {form.duration_kind === 'days' && (
-              <TextField
-                type="number"
-                label="Number of Days"
-                inputProps={{ min: 1, max: 365 }}
-                value={form.days}
-                onChange={(e) => setForm({ ...form, days: Number(e.target.value) })}
-              />
-            )}
-
-            {(form.duration_kind === 'date_range' || form.duration_kind === 'months' || form.duration_kind === 'days') && (
-              <Stack direction="row" spacing={2}>
-                <TextField
-                  type="date"
-                  label="Start Date"
-                  InputLabelProps={{ shrink: true }}
-                  value={form.start_date}
-                  onChange={(e) => setForm({ ...form, start_date: e.target.value })}
-                />
-                {form.duration_kind === 'date_range' && (
-                  <TextField
-                    type="date"
-                    label="End Date"
-                    InputLabelProps={{ shrink: true }}
-                    value={form.end_date}
-                    onChange={(e) => setForm({ ...form, end_date: e.target.value })}
-                  />
+        <Grid container spacing={4} alignItems="flex-start">
+          <Grid item xs={12} md={8}>
+            <Box component="form" onSubmit={handleSubmit}>
+              <Stack spacing={2.5}>
+                {isEventMode && selectedEvent && (
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                    <TextField
+                      fullWidth
+                      label="Event"
+                      value={selectedEvent.name}
+                      InputProps={{ readOnly: true }}
+                    />
+                    <TextField
+                      fullWidth
+                      label="Event Date Range"
+                      value={`${selectedEvent.start_date} to ${selectedEvent.end_date}`}
+                      InputProps={{ readOnly: true }}
+                    />
+                  </Stack>
                 )}
-              </Stack>
-            )}
 
-            {metadata.events.length > 0 && (
-              <FormControl fullWidth>
-                <InputLabel>Event (Optional)</InputLabel>
-                <Select
-                  label="Event (Optional)"
-                  value={form.event_id}
-                  onChange={(e) => setForm({ ...form, event_id: e.target.value })}
-                >
-                  <MenuItem value="">None</MenuItem>
-                  {metadata.events.map((ev) => (
-                    <MenuItem key={ev.id} value={ev.id}>
-                      {ev.name} ({ev.start_date} to {ev.end_date})
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                  <TextField
+                    required
+                    fullWidth
+                    type="email"
+                    label="Requester Email"
+                    value={form.requester_email}
+                    onChange={(e) => setForm({ ...form, requester_email: e.target.value })}
+                  />
+                  <TextField
+                    fullWidth
+                    label="Requester Name"
+                    value={form.requester_name}
+                    onChange={(e) => setForm({ ...form, requester_name: e.target.value })}
+                  />
+                  <TextField
+                    fullWidth
+                    label="Phone (Optional)"
+                    value={form.requester_phone}
+                    onChange={(e) => setForm({ ...form, requester_phone: e.target.value })}
+                  />
+                </Stack>
 
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <TextField
-                fullWidth
-                label="Beneficiary Name"
-                value={form.beneficiary}
-                onChange={(e) => setForm({ ...form, beneficiary: e.target.value })}
-              />
-              <TextField
-                fullWidth
-                label="Sponsor Name"
-                value={form.sponsor}
-                onChange={(e) => setForm({ ...form, sponsor: e.target.value })}
-              />
-            </Stack>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                  <FormControl fullWidth>
+                    <InputLabel>Plaque Type</InputLabel>
+                    <Select
+                      label="Plaque Type"
+                      value={selectedTypeChoice}
+                      onChange={(e) => handleTypeChange(e.target.value)}
+                    >
+                      {metadata.plaqueTypes.map((t) => (
+                        <MenuItem key={t.type_key} value={t.type_key}>
+                          {t.display_name}
+                        </MenuItem>
+                      ))}
+                      {Object.entries(REBIRTH_PRESETS).map(([key, item]) => (
+                        <MenuItem key={key} value={key}>
+                          {item.label}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
 
-            <Box>
-              <Typography variant="subtitle2" gutterBottom>
-                Temple Locations
-              </Typography>
-              <Stack direction="row" spacing={2}>
-                {metadata.temples.map((loc) => (
+                  {!isEventMode && (
+                    <FormControl fullWidth>
+                      <InputLabel>Duration</InputLabel>
+                      <Select
+                        label="Duration"
+                        value={form.duration_kind}
+                        onChange={(e) => setForm({ ...form, duration_kind: e.target.value })}
+                      >
+                        <MenuItem value="months">Months</MenuItem>
+                        <MenuItem value="permanent">Permanent</MenuItem>
+                      </Select>
+                    </FormControl>
+                  )}
+                </Stack>
+
+                {!isEventMode && form.duration_kind === 'months' && (
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                    <TextField
+                      fullWidth
+                      type="number"
+                      label="Number of Months"
+                      inputProps={{ min: 1, max: 60 }}
+                      value={form.months}
+                      onChange={(e) => setForm({ ...form, months: Number(e.target.value) })}
+                    />
+                    <TextField
+                      fullWidth
+                      type="date"
+                      label="Start Date"
+                      InputLabelProps={{ shrink: true }}
+                      value={form.start_date}
+                      onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+                    />
+                  </Stack>
+                )}
+
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                  <TextField
+                    fullWidth
+                    label="Beneficiary Name"
+                    value={form.beneficiary}
+                    InputProps={{ readOnly: isPresetBeneficiary }}
+                    helperText={isPresetBeneficiary ? 'Auto-filled for this Rebirth preset' : ''}
+                    onChange={(e) => setForm({ ...form, beneficiary: e.target.value })}
+                  />
+                  <TextField
+                    fullWidth
+                    label="Sponsor Name"
+                    disabled={hideSponsor}
+                    value={form.sponsor}
+                    helperText={
+                      !isPresetBeneficiary && trimmedSponsor && trimmedSponsor === trimmedBeneficiary
+                        ? 'Same as Beneficiary — hidden on TV display automatically'
+                        : ''
+                    }
+                    onChange={(e) => setForm({ ...form, sponsor: e.target.value })}
+                  />
+                </Stack>
+
+                <Box>
+                  <Typography variant="subtitle2" gutterBottom>
+                    Temple Locations {isEventMode && selectedEvent?.location_override ? `(Locked to ${selectedEvent.location_override} for this event)` : ''}
+                  </Typography>
+                  <Stack direction="row" spacing={2}>
+                    {metadata.temples.map((loc) => (
+                      <FormControlLabel
+                        key={loc}
+                        control={
+                          <Checkbox
+                            disabled={Boolean(isEventMode && selectedEvent?.location_override)}
+                            checked={form.locations.includes(loc)}
+                            onChange={() => toggleLocation(loc)}
+                          />
+                        }
+                        label={loc}
+                      />
+                    ))}
+                  </Stack>
+                </Box>
+
+                <Stack direction="row" spacing={3} flexWrap="wrap">
                   <FormControlLabel
-                    key={loc}
                     control={
                       <Checkbox
-                        checked={form.locations.includes(loc)}
-                        onChange={() => toggleLocation(loc)}
+                        checked={hideSponsor}
+                        onChange={(e) => setHideSponsor(e.target.checked)}
                       />
                     }
-                    label={loc}
+                    label="Hide Sponsor on TV display"
                   />
-                ))}
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={!form.is_public}
+                        onChange={(e) => setForm({ ...form, is_public: !e.target.checked })}
+                      />
+                    }
+                    label="Non-Public (Do not display on temple TVs)"
+                  />
+                  {isEventMode && selectedEvent?.allow_volunteer_free && (
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={form.is_volunteer_free}
+                          onChange={(e) => setForm({ ...form, is_volunteer_free: e.target.checked })}
+                        />
+                      }
+                      label={`Volunteer Free Plaque (${selectedEvent.volunteer_free_limit || 2} free per event)`}
+                    />
+                  )}
+                </Stack>
+
+                <Button
+                  type="submit"
+                  variant="contained"
+                  size="large"
+                  disabled={submitting || (isEventMode && !selectedEvent)}
+                >
+                  {submitting ? 'Submitting...' : 'Submit Plaque Request'}
+                </Button>
               </Stack>
             </Box>
+          </Grid>
 
-            <Stack direction="row" spacing={3}>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={!form.is_public}
-                    onChange={(e) => setForm({ ...form, is_public: !e.target.checked })}
-                  />
-                }
-                label="Non-Public (Do not display on temple TVs)"
-              />
-              {form.event_id && (
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={form.is_volunteer_free}
-                      onChange={(e) => setForm({ ...form, is_volunteer_free: e.target.checked })}
-                    />
-                  }
-                  label="Volunteer Free Plaque (2 free per event)"
-                />
-              )}
-            </Stack>
-
-            <Button type="submit" variant="contained" size="large" disabled={submitting}>
-              {submitting ? 'Submitting...' : 'Submit Plaque Request'}
-            </Button>
-          </Stack>
-        </Box>
+          <Grid item xs={12} md={4}>
+            <Paper variant="outlined" sx={{ p: 2, bgcolor: '#111', color: '#fff', minHeight: 420 }}>
+              <Typography variant="subtitle2" sx={{ mb: 1, color: '#ccc' }}>
+                Live TV Plaque Preview
+              </Typography>
+              <Box sx={{ position: 'relative', height: 370, overflow: 'hidden', display: 'flex', justifyContent: 'center' }}>
+                <Box sx={{ width: 170 }}>
+                  <PlaqueSelector item={previewItem} isHighlight={true} />
+                </Box>
+              </Box>
+            </Paper>
+          </Grid>
+        </Grid>
       </Paper>
     </Container>
   );

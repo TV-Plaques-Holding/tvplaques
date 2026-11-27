@@ -32,6 +32,8 @@ const initialState = {
   carouselAutoplay: true,
   showBlackScreen: false,
   dimDisplay: false,
+  versionHash: null,
+  useConfigOrder: false,
 }
 
 export default function appReducer(state = initialState, action) {
@@ -99,23 +101,29 @@ export default function appReducer(state = initialState, action) {
       // remote load plaques at initialization,
       // and every half an hour after that
       
-      if (action.payload==null || action.payload.length==0) {
+      if (action.payload==null || (action.payload.length==0 && !action.versionHash)) {
         return state;
       }
       
-      // if incoming payload is same as plaquesOnFile, do nothing
-      // change to check hash? or set of plaqueIDs
-      if (state.plaquesOnFile.length==action.payload.length) {
+      // In v2 mode, compare versionHash so in-place edits/hides always reflect.
+      if (action.versionHash) {
+        if (state.versionHash === action.versionHash) {
+          return state;
+        }
+      } else if (state.plaquesOnFile.length==action.payload.length) {
         return state;
       } 
 
-      const allPlaques=preprocessSvgPlaques(state.singleRowImagesPerRow,state.picsPerCol, state.location, state.plaqueTypes,action.payload);
+      const useConfigOrder = action.useConfigOrder ?? state.useConfigOrder;
+      const allPlaques=preprocessSvgPlaques(state.singleRowImagesPerRow,state.picsPerCol, state.location, state.plaqueTypes,action.payload, useConfigOrder);
 
       return {
         ...state,
         plaquesOnFile: action.payload,
         allPlaques: allPlaques,
         totalPages:allPlaques.length,
+        versionHash: action.versionHash || state.versionHash,
+        useConfigOrder,
       }
     }
     case 'closeHighlightPopup': {

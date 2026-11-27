@@ -147,17 +147,24 @@ export class AzureSqlPlaqueRepository {
 
   async updatePlaque(id, patch) {
     const allowedFields = [
+      'beneficiary', 'sponsor', 'type_key', 'locations_json',
       'approval_status', 'approved_by', 'approved_at', 'rejection_reason',
       'volunteer_limit_overridden', 'payment_status', 'payment_method',
       'payment_reference', 'amount_cents', 'is_public', 'start_date', 'end_date',
+      'requester_name', 'requester_email', 'requester_phone', 'media_url',
     ];
+    const normalizedPatch = { ...patch };
+    if (normalizedPatch.locations !== undefined) {
+      normalizedPatch.locations_json = JSON.stringify(normalizedPatch.locations || []);
+      delete normalizedPatch.locations;
+    }
     const pool = await this._pool();
     const req = pool.request().input('id', sql.NVarChar(64), id);
     const sets = ['updated_at = SYSUTCDATETIME()'];
 
     for (const key of allowedFields) {
-      if (patch[key] !== undefined) {
-        req.input(key, patch[key]);
+      if (normalizedPatch[key] !== undefined) {
+        req.input(key, normalizedPatch[key]);
         sets.push(`${key} = @${key}`);
       }
     }

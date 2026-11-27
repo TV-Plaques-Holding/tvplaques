@@ -8,10 +8,16 @@ import {
   listAdminPlaques,
   approvePlaque,
   rejectPlaque,
+  unapprovePlaque,
   updatePlaquePayment,
   setPlaqueVisibility,
+  editPlaque,
   getTvFeed,
 } from './services/plaqueService.js';
+import {
+  listAndPruneScheduleRules,
+  saveScheduleRule,
+} from './services/scheduleService.js';
 
 function corsHeaders(env) {
   return {
@@ -32,12 +38,28 @@ function json(status, body, env, extraHeaders = {}) {
   });
 }
 
+async function verifyGoogleIdToken(idToken, expectedClientId) {
+  const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+  if (!res.ok) return null;
+  const info = await res.json();
+  if (info.email_verified !== 'true' && info.email_verified !== true) return null;
+  if (expectedClientId && info.aud !== expectedClientId) return null;
+  return normalizeEmail(info.email);
+}
+
 async function requireWorkerApprover(request, repo, env, allowedRoles = ['approver', 'treasurer', 'admin']) {
   const cfEmail = request.headers.get('cf-access-authenticated-user-email');
-  const devEmail = !env.DB ? request.headers.get('x-dev-email') : null;
-  const email = normalizeEmail(cfEmail || devEmail || '');
+  const devEmail = (!env.DB || env.ALLOW_DEV_AUTH === 'true') ? request.headers.get('x-dev-email') : null;
+  let bearerEmail = null;
+
+  const authHeader = request.headers.get('authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    bearerEmail = await verifyGoogleIdToken(authHeader.slice(7).trim(), env.GOOGLE_CLIENT_ID);
+  }
+
+  const email = normalizeEmail(cfEmail || bearerEmail || devEmail || '');
   if (!email) {
-    throw new ServiceError(401, 'Authentication required (Cloudflare Access / Google OAuth).');
+    throw new ServiceError(401, 'Authentication required (Google Sign-In).');
   }
   const user = await repo.getApproverUser(email);
   if (!user || !allowedRoles.includes(user.role)) {
@@ -77,11 +99,15 @@ export default {
 
       if (request.method === 'GET' && path === '/api/tv/feed') {
         const tvKey = url.searchParams.get('tv') || 'dtttv1';
-        const feed = await getTvFeed(repo, tvKey);
+        const [feed, schedule] = await Promise.all([
+          getTvFeed(repo, tvKey),
+          listAndPruneScheduleRules(repo).catch(() => ({ rules: [] })),
+        ]);
+        const body = { ...feed, displaySchedule: schedule.rules };
         if (request.headers.get('if-none-match') === `"${feed.versionHash}"`) {
           return new Response(null, { status: 304, headers: corsHeaders(env) });
         }
-        return json(200, feed, env, { ETag: `"${feed.versionHash}"` });
+        return json(200, body, env, { ETag: `"${feed.versionHash}"` });
       }
 
       if (request.method === 'GET' && path === '/api/admin/plaques') {
@@ -115,6 +141,13 @@ export default {
         return json(200, { plaque }, env);
       }
 
+      const unapproveMatch = path.match(/^\/api\/admin\/plaques\/([^/]+)\/unapprove$/);
+      if (request.method === 'PATCH' && unapproveMatch) {
+        const user = await requireWorkerApprover(request, repo, env);
+        const plaque = await unapprovePlaque(repo, unapproveMatch[1], user.email);
+        return json(200, { plaque }, env);
+      }
+
       const paymentMatch = path.match(/^\/api\/admin\/plaques\/([^/]+)\/payment$/);
       if (request.method === 'PATCH' && paymentMatch) {
         const user = await requireWorkerApprover(request, repo, env, ['treasurer', 'admin', 'approver']);
@@ -131,6 +164,14 @@ export default {
         return json(200, { plaque }, env);
       }
 
+      const editMatch = path.match(/^\/api\/admin\/plaques\/([^/]+)$/);
+      if (request.method === 'PATCH' && editMatch) {
+        const user = await requireWorkerApprover(request, repo, env);
+        const body = await request.json();
+        const plaque = await editPlaque(repo, editMatch[1], user.email, body);
+        return json(200, { plaque }, env);
+      }
+
       if (request.method === 'GET' && path === '/api/admin/tv-configs') {
         await requireWorkerApprover(request, repo, env);
         const configs = await repo.listTvConfigs();
@@ -143,6 +184,29 @@ export default {
         const body = await request.json();
         const config = await repo.upsertTvConfig(tvMatch[1], body);
         return json(200, { config }, env);
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/schedule-rules') {
+        await requireWorkerApprover(request, repo, env);
+        const result = await listAndPruneScheduleRules(repo);
+        return json(200, result, env);
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/schedule-rules') {
+        await requireWorkerApprover(request, repo, env, ['admin', 'approver']);
+        const body = await request.json();
+        const rule = await saveScheduleRule(repo, body);
+        return json(200, { rule }, env);
+      }
+
+      const schedDelMatch = path.match(/^\/api\/admin\/schedule-rules\/([^/]+)$/);
+      if (request.method === 'DELETE' && schedDelMatch) {
+        await requireWorkerApprover(request, repo, env, ['admin', 'approver']);
+        if (schedDelMatch[1] === 'default') {
+          return json(400, { error: 'Default schedule rule cannot be deleted; modify it instead.' }, env);
+        }
+        await repo.deleteScheduleRule(schedDelMatch[1]);
+        return json(200, { deleted: schedDelMatch[1] }, env);
       }
 
       if (request.method === 'POST' && path === '/api/webhooks/payment') {

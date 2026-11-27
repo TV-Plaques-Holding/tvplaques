@@ -11,3 +11,4 @@ database_id = "d8a388e7-3bff-428b-92d9-51eb5f2109c9"
 [vars]
 FROM_EMAIL = "BLI Plaques <plaques@bodhilight.org>"
 ALLOWED_ORIGIN = "*"
+GOOGLE_CLIENT_ID = "1033107136787-bejkljcnpgfbgsrlfgscnbg8b27c0hb3.apps.googleusercontent.com"

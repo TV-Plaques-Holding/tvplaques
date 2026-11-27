@@ -276,6 +276,26 @@ export async function rejectPlaque(repo, plaqueId, actorEmail, reason = '') {
   return updated;
 }
 
+export async function unapprovePlaque(repo, plaqueId, actorEmail) {
+  const plaque = await repo.getPlaqueById(plaqueId);
+  if (!plaque) throw new ServiceError(404, 'Plaque not found.');
+
+  const updated = await repo.updatePlaque(plaqueId, {
+    approval_status: 'pending',
+    approved_by: null,
+    approved_at: null,
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: plaqueId,
+    actor_email: actorEmail,
+    action: 'unapproved',
+    details: { previous_status: plaque.approval_status },
+  });
+
+  return updated;
+}
+
 export async function updatePlaquePayment(repo, plaqueId, actorEmail, paymentData) {
   const plaque = await repo.getPlaqueById(plaqueId);
   if (!plaque) throw new ServiceError(404, 'Plaque not found.');
@@ -307,6 +327,56 @@ export async function setPlaqueVisibility(repo, plaqueId, actorEmail, isPublic) 
     actor_email: actorEmail,
     action: 'visibility_changed',
     details: { is_public: Boolean(isPublic) },
+  });
+
+  return updated;
+}
+
+export async function editPlaque(repo, plaqueId, actorEmail, patch) {
+  const plaque = await repo.getPlaqueById(plaqueId);
+  if (!plaque) throw new ServiceError(404, 'Plaque not found.');
+
+  const update = {};
+  if (patch.beneficiary !== undefined) update.beneficiary = String(patch.beneficiary).trim();
+  if (patch.sponsor !== undefined) update.sponsor = String(patch.sponsor).trim();
+  if (patch.type_key !== undefined) {
+    const pt = await repo.getPlaqueType(patch.type_key);
+    if (!pt) throw new ServiceError(400, `Unknown plaque type: ${patch.type_key}`);
+    update.type_key = patch.type_key;
+  }
+  if (patch.locations !== undefined) {
+    if (!Array.isArray(patch.locations) || patch.locations.length === 0) {
+      throw new ServiceError(400, 'At least one temple location is required.');
+    }
+    update.locations = patch.locations;
+  }
+  if (patch.start_date !== undefined) {
+    if (!patch.start_date) throw new ServiceError(400, 'start_date cannot be empty.');
+    update.start_date = patch.start_date;
+  }
+  if (patch.end_date !== undefined) {
+    const nextStart = update.start_date || plaque.start_date;
+    if (patch.end_date !== null && patch.end_date !== '' && patch.end_date < nextStart) {
+      throw new ServiceError(400, 'end_date must be on or after start_date.');
+    }
+    update.end_date = patch.end_date || null;
+  }
+  if (patch.is_public !== undefined) update.is_public = Boolean(patch.is_public);
+  if (patch.requester_email !== undefined) {
+    const email = normalizeEmail(patch.requester_email);
+    if (!email || !email.includes('@')) throw new ServiceError(400, 'Valid requester_email is required.');
+    update.requester_email = email;
+  }
+  if (patch.requester_name !== undefined) update.requester_name = String(patch.requester_name).trim() || null;
+  if (patch.requester_phone !== undefined) update.requester_phone = String(patch.requester_phone).trim() || null;
+  if (patch.media_url !== undefined) update.media_url = String(patch.media_url).trim() || null;
+
+  const updated = await repo.updatePlaque(plaqueId, update);
+  await repo.appendAuditLog({
+    plaque_id: plaqueId,
+    actor_email: actorEmail,
+    action: 'edited',
+    details: update,
   });
 
   return updated;

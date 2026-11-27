@@ -3,11 +3,19 @@ import assert from 'node:assert/strict';
 import { InMemoryPlaqueRepository } from '../src/repositories/PlaqueRepository.js';
 import { InMemoryEmailService } from '../src/services/emailService.js';
 import {
+  listAndPruneScheduleRules,
+  saveScheduleRule,
+  detectScheduleConflicts,
+  getRuleSpecificity,
+} from '../src/services/scheduleService.js';
+import {
   submitPlaqueRequest,
   listAdminPlaques,
   approvePlaque,
+  unapprovePlaque,
   updatePlaquePayment,
   setPlaqueVisibility,
+  editPlaque,
   getTvFeed,
   ServiceError,
 } from '../src/services/plaqueService.js';
@@ -165,4 +173,89 @@ test('sends confirmation email on request and approval email on approve', async 
   assert.equal(emailService.sent.length, 2);
   assert.equal(emailService.sent[1].type, 'approval_notification');
   assert.equal(emailService.sent[1].to, 'donor@example.com');
+});
+
+test('editPlaque updates fields, logs audit entry, and updates TV feed versionHash', async () => {
+  const repo = new InMemoryPlaqueRepository();
+  const res = await submitPlaqueRequest(repo, {
+    beneficiary: 'Typo Name',
+    type_key: 'mmb',
+    duration_kind: 'months',
+    months: 1,
+    start_date: '2026-11-27',
+    locations: ['DTT'],
+    requester_email: 'user@example.com',
+  });
+  await approvePlaque(repo, res.plaque.id, 'admin@bodhilight.org');
+
+  const beforeFeed = await getTvFeed(repo, 'dtttv1', '2026-11-26');
+  assert.equal(beforeFeed.plaques.length, 0);
+
+  const edited = await editPlaque(repo, res.plaque.id, 'admin@bodhilight.org', {
+    beneficiary: 'Corrected Name',
+    start_date: '2026-11-26',
+  });
+  assert.equal(edited.beneficiary, 'Corrected Name');
+  assert.equal(edited.start_date, '2026-11-26');
+
+  const afterFeed = await getTvFeed(repo, 'dtttv1', '2026-11-26');
+  assert.equal(afterFeed.plaques.length, 1);
+  assert.equal(afterFeed.plaques[0].beneficiary, 'Corrected Name');
+  assert.notEqual(beforeFeed.versionHash, afterFeed.versionHash);
+
+  const unapproved = await unapprovePlaque(repo, res.plaque.id, 'admin@bodhilight.org');
+  assert.equal(unapproved.approval_status, 'pending');
+  const feedAfterUnapprove = await getTvFeed(repo, 'dtttv1', '2026-11-26');
+  assert.equal(feedAfterUnapprove.plaques.length, 0);
+});
+
+test('schedule rules auto-prune past non-repeating dates, keep repeating, and detect specificity overrides', async () => {
+  const repo = new InMemoryPlaqueRepository();
+
+  // Past non-repeating rule -> should be auto-dropped
+  await saveScheduleRule(repo, {
+    id: 'past-1',
+    name: 'Past Event',
+    rule_scope: 'custom',
+    repeat_kind: 'none',
+    start_date: '2026-10-01',
+    end_date: '2026-10-02',
+    on_time: '05:00',
+    off_time: '22:00',
+  });
+
+  // Yearly repeating rule whose anchor date is in the past -> should NOT be dropped
+  await saveScheduleRule(repo, {
+    id: 'yearly-1',
+    name: 'Annual Retreat',
+    rule_scope: 'custom',
+    repeat_kind: 'yearly',
+    start_date: '2025-11-25',
+    end_date: '2025-11-30',
+    on_time: '04:00',
+    off_time: '22:30',
+  });
+
+  // Single-date rule overlapping Annual Retreat -> higher specificity, should override
+  const single = await saveScheduleRule(repo, {
+    id: 'single-1',
+    name: 'Special Night',
+    rule_scope: 'custom',
+    repeat_kind: 'none',
+    start_date: '2026-11-27',
+    end_date: '2026-11-27',
+    on_time: '06:00',
+    off_time: '23:30',
+  });
+
+  const { rules, conflicts } = await listAndPruneScheduleRules(repo, '2026-11-26');
+  assert.equal(rules.some((r) => r.id === 'past-1'), false);
+  assert.equal(rules.some((r) => r.id === 'yearly-1'), true);
+  assert.equal(rules.some((r) => r.id === 'single-1'), true);
+
+  const yearly = rules.find((r) => r.id === 'yearly-1');
+  assert.ok(getRuleSpecificity(single) > getRuleSpecificity(yearly));
+
+  const conflict = conflicts.find((c) => c.winner_id === 'single-1' && c.loser_id === 'yearly-1');
+  assert.ok(conflict, 'Expected conflict showing single-1 overrides yearly-1');
 });

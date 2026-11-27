@@ -34,6 +34,21 @@ export class InMemoryPlaqueRepository {
     this.approverUsers = structuredClone(seed.approverUsers || [
       { email: 'admin@bodhilight.org', display_name: 'BLI Admin', role: 'admin', is_active: true },
     ]);
+    this.scheduleRules = structuredClone(seed.scheduleRules || [
+      {
+        id: 'default',
+        name: 'Default Daily Schedule',
+        rule_scope: 'default',
+        repeat_kind: 'none',
+        days_of_week: null,
+        start_date: null,
+        end_date: null,
+        on_time: '03:50',
+        off_time: '21:30',
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      },
+    ]);
     this.auditLog = [];
     this._nextEventId = 1;
     this._nextAuditId = 1;
@@ -161,5 +176,25 @@ export class InMemoryPlaqueRepository {
     };
     this.auditLog.push(record);
     return record;
+  }
+
+  async listScheduleRules() {
+    return [...this.scheduleRules];
+  }
+
+  async upsertScheduleRule(rule) {
+    const now = new Date().toISOString();
+    const record = { ...rule, updated_at: now };
+    const idx = this.scheduleRules.findIndex((r) => r.id === rule.id);
+    if (idx === -1) {
+      this.scheduleRules.push({ ...record, created_at: now });
+    } else {
+      this.scheduleRules[idx] = { ...this.scheduleRules[idx], ...record };
+    }
+    return record;
+  }
+
+  async deleteScheduleRule(id) {
+    this.scheduleRules = this.scheduleRules.filter((r) => r.id !== id);
   }
 }

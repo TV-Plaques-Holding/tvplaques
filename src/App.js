@@ -121,6 +121,71 @@ function getNextDisplayDelayMs(now = new Date()) {
   return Math.max(1000, Math.min(delayToBoundary, 10 * 60 * 1000));
 }
 
+function parseTimeToMinutes(hhmm) {
+  const [h, m] = String(hhmm || '').split(':').map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+}
+
+function getScheduleSpecificity(rule) {
+  if (rule.rule_scope === 'default') return 1;
+  if (rule.repeat_kind === 'yearly') return 2;
+  if (rule.repeat_kind === 'monthly') return 3;
+  if (rule.repeat_kind === 'weekly') return 4;
+  if (rule.start_date && (!rule.end_date || rule.end_date === rule.start_date)) return 6;
+  return 5;
+}
+
+function getV2DisplayState(rules, now = new Date()) {
+  if (!Array.isArray(rules) || rules.length === 0) return getDisplayState(now);
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const todayIso = `${yyyy}-${mm}-${dd}`;
+
+  const matching = rules.filter((r) => {
+    if (!r.is_active) return false;
+    if (r.rule_scope === 'default') return true;
+    const start = r.start_date;
+    const end = r.end_date || r.start_date;
+    if (!start) return false;
+    if (!r.repeat_kind || r.repeat_kind === 'none') return todayIso >= start && todayIso <= end;
+    if (todayIso < start) return false;
+    if (r.repeat_kind === 'weekly') {
+      const s = new Date(`${start}T00:00:00Z`);
+      const e = new Date(`${end}T00:00:00Z`);
+      const t = new Date(`${todayIso}T00:00:00Z`);
+      const diff = Math.round((t - s) / 86400000);
+      const span = Math.max(0, Math.round((e - s) / 86400000));
+      return (diff % 7) <= span;
+    }
+    if (r.repeat_kind === 'monthly') {
+      return Number(dd) >= Number(start.slice(8, 10)) && Number(dd) <= Number(end.slice(8, 10));
+    }
+    if (r.repeat_kind === 'yearly') {
+      const tMd = todayIso.slice(5);
+      const sMd = start.slice(5);
+      const eMd = end.slice(5);
+      return sMd <= eMd ? (tMd >= sMd && tMd <= eMd) : (tMd >= sMd || tMd <= eMd);
+    }
+    return false;
+  });
+
+  if (matching.length === 0) return getDisplayState(now);
+  matching.sort((a, b) => getScheduleSpecificity(b) - getScheduleSpecificity(a));
+  const active = matching[0];
+  const onMin = parseTimeToMinutes(active.on_time);
+  const offMin = parseTimeToMinutes(active.off_time);
+  const curMin = getMinuteOfDay(now);
+  if (onMin === null || offMin === null) return getDisplayState(now);
+  const isOff = onMin <= offMin ? (curMin < onMin || curMin >= offMin) : (curMin >= offMin && curMin < onMin);
+  return {
+    mode: active.name || 'Schedule',
+    showBlackScreen: isOff,
+    dimDisplay: false,
+    reason: `${active.name}: ${active.on_time}-${active.off_time}`,
+  };
+}
+
 function applyDisplayState(dispatch, displayState) {
   dispatch({ type: displayState.showBlackScreen ? "turnOffDisplay" : "turnOnDisplay" });
   dispatch({ type: displayState.dimDisplay ? "turnOnDimDisplay" : "turnOffDimDisplay" });
@@ -169,6 +234,9 @@ function App(props) {
   useEffect(() => {
     const queryParameters = new URLSearchParams(window.location.search);
     const tv = queryParameters.get("tv");
+    const isV2 = queryParameters.get("v2") === "1";
+    const forceOn = queryParameters.get("forceOn") === "1";
+    const apiBase = process.env.REACT_APP_API_BASE || '/api';
     let location=[],types=[];
 
     // DTT TV left hand side
@@ -218,6 +286,8 @@ function App(props) {
       types=["mmb","rebirth","ayw",];
     }
 
+    let v2ScheduleRules = null;
+
     // initialization. Fetch plaques, load fetched plaques, set screen size, set location and plaque types.
     new Promise((resolve)=>{
       handleResize();
@@ -229,6 +299,25 @@ function App(props) {
       setTimeout(resolve, 1000);
       
     })).then(async ()=> {
+      if (isV2) {
+        const res = await axios.get(`${apiBase}/tv/feed`, { params: { tv: tv || 'dtttv1' } });
+        const cfg = res.data.config;
+        v2ScheduleRules = res.data.displaySchedule || null;
+        if (!forceOn && v2ScheduleRules) {
+          applyDisplayState(dispatch, getV2DisplayState(v2ScheduleRules, new Date()));
+        }
+        const v2Loc = cfg.temple_code === 'ALL' ? 'photoBooth' : cfg.temple_code;
+        dispatch({ type: 'setLocation', payload: v2Loc });
+        dispatch({ type: 'setPlaqueTypes', payload: cfg.type_order });
+        dispatch({
+          type: 'remoteLoadAllPlaques',
+          payload: res.data.plaques,
+          versionHash: res.data.versionHash,
+          useConfigOrder: true,
+        });
+        return;
+      }
+
       const res=await axios.get('./plaques.json');
     
       if (res.statusText=="OK") {
@@ -263,6 +352,21 @@ function App(props) {
           window.location.reload();
         }
 
+        if (isV2) {
+          const res = await axios.get(`${apiBase}/tv/feed`, { params: { tv: tv || 'dtttv1' } });
+          v2ScheduleRules = res.data.displaySchedule || v2ScheduleRules;
+          if (!forceOn && v2ScheduleRules) {
+            applyDisplayState(dispatch, getV2DisplayState(v2ScheduleRules, new Date()));
+          }
+          dispatch({
+            type: 'remoteLoadAllPlaques',
+            payload: res.data.plaques,
+            versionHash: res.data.versionHash,
+            useConfigOrder: true,
+          });
+          return;
+        }
+
         console.log(`[${new Date().toLocaleString()}] plaque updater fetch plaques.json from server.`)
         await axios.get('./plaques.json', {
           headers: {
@@ -290,7 +394,11 @@ function App(props) {
 
       const updateDisplayState = () => {
         const now = new Date();
-        const displayState = getDisplayState(now);
+        const displayState = forceOn
+          ? { mode: "Preview", showBlackScreen: false, dimDisplay: false, reason: "forceOn=1" }
+          : (isV2 && v2ScheduleRules)
+            ? getV2DisplayState(v2ScheduleRules, now)
+            : getDisplayState(now);
 
         console.log(
           `[${now.toLocaleString()}] Display controller: mode=${displayState.mode}, ` +

@@ -82,7 +82,7 @@ function compareDates(plaque1, plaque2) {
   }
 }
 
-export function preprocessSvgPlaques(singleRowImagesPerRow, doubleRowImagesPerRow, location, types, plaquesOnFile) {
+export function preprocessSvgPlaques(singleRowImagesPerRow, doubleRowImagesPerRow, location, types, plaquesOnFile, useConfigOrder = false) {
     // this produce the current date at 00:00 (without current time)
   // new Date() returns the current datetime, toDateString returns only the date part of the timestamp. new Date(currentDateString) returns the current date at 00:00.
   const currentDate = new Date(new Date().toDateString());
@@ -159,6 +159,7 @@ if (location=="photoBooth") {
       p.requestDate, 
       p.expiryDate)
     })
+    .slice()
     .sort(compareDates)
     .map(addFontSizes);
 
@@ -168,6 +169,19 @@ if (location=="photoBooth") {
   plaques=plaques.filter(p=>p.locations.includes(location)).filter(p=>p.showOnTv==null || p.showOnTv==true);
 
   let selected=[];
+
+  if (useConfigOrder) {
+    for (const typeKey of types) {
+      const isWide = typeKey === 'wmmb' || typeKey === 'wrebirth';
+      const rows = isWide ? 1 : regularPlaquesRowsPerPage;
+      const perRow = isWide ? singleRowImagesPerRow : (rows === 2 ? doubleRowImagesPerRow : singleRowImagesPerRow);
+      const filteredByType = plaques.filter((p) => p.type === typeKey);
+      selected = selected.concat(
+        CreatePlaquePages(filteredByType, perRow, rows, typeKey, selected.length)
+      );
+    }
+    return selected;
+  }
   
   if (types.includes("mmb")) {
     const mmbPlaques=plaques.filter(p=>p.type==="mmb");
