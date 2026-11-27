@@ -194,27 +194,31 @@ export async function listAdminPlaques(repo, filters = {}) {
   const enriched = [];
   for (const p of plaques) {
     let volunteerInfo = { volunteer_event_free_count: 0, volunteer_free_limit: 2, over_volunteer_limit: false };
-    if (p.is_volunteer_free && p.event_id) {
+    let eventName = null;
+    if (p.event_id) {
       if (!eventCache.has(p.event_id)) {
         eventCache.set(p.event_id, await repo.getEventById(p.event_id));
       }
       const ev = eventCache.get(p.event_id);
-      const limit = ev?.volunteer_free_limit ?? 2;
-      const cacheKey = `${p.event_id}:${p.requester_email}`;
-      if (!quotaCache.has(cacheKey)) {
-        quotaCache.set(cacheKey, await repo.countVolunteerFreePlaques(p.event_id, p.requester_email));
+      eventName = ev?.name || null;
+      if (p.is_volunteer_free) {
+        const limit = ev?.volunteer_free_limit ?? 2;
+        const cacheKey = `${p.event_id}:${p.requester_email}`;
+        if (!quotaCache.has(cacheKey)) {
+          quotaCache.set(cacheKey, await repo.countVolunteerFreePlaques(p.event_id, p.requester_email));
+        }
+        const count = quotaCache.get(cacheKey);
+        volunteerInfo = {
+          volunteer_event_free_count: count,
+          volunteer_free_limit: limit,
+          over_volunteer_limit: count > limit,
+        };
       }
-      const count = quotaCache.get(cacheKey);
-      volunteerInfo = {
-        volunteer_event_free_count: count,
-        volunteer_free_limit: limit,
-        over_volunteer_limit: count > limit,
-      };
     }
     if (filters.over_volunteer_limit && !volunteerInfo.over_volunteer_limit) {
       continue;
     }
-    enriched.push({ ...p, ...volunteerInfo });
+    enriched.push({ ...p, event_name: eventName, ...volunteerInfo });
   }
   return enriched;
 }
@@ -431,6 +435,9 @@ export async function submitPlaqueUpdateRequest(repo, plaqueId, requesterEmail, 
   if (plaque.requester_email !== email) {
     throw new ServiceError(403, 'You can only request updates for your own plaques.');
   }
+  if (plaque.approval_status === 'withdrawn') {
+    throw new ServiceError(409, 'Cannot request updates for a withdrawn plaque.');
+  }
 
   const proposedBeneficiary = payload.proposed_beneficiary !== undefined ? String(payload.proposed_beneficiary).trim() : null;
   const proposedSponsor = payload.proposed_sponsor !== undefined ? String(payload.proposed_sponsor).trim() : null;
@@ -626,6 +633,56 @@ export async function getPlaqueHistory(repo, plaqueId) {
   return { plaque, history };
 }
 
+export async function withdrawPlaqueRequest(repo, plaqueId, requesterEmail) {
+  const email = normalizeEmail(requesterEmail);
+  const plaque = await repo.getPlaqueById(plaqueId);
+  if (!plaque) throw new ServiceError(404, 'Plaque not found.');
+  if (plaque.requester_email !== email) {
+    throw new ServiceError(403, 'You can only withdraw your own plaque requests.');
+  }
+  if (plaque.approval_status !== 'pending') {
+    throw new ServiceError(409, 'Only pending plaque requests can be withdrawn.');
+  }
+
+  const updated = await repo.updatePlaque(plaque.id, {
+    approval_status: 'withdrawn',
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: plaque.id,
+    actor_email: email,
+    action: 'withdrawn',
+    details: { reason: 'Withdrawn by requester' },
+  });
+
+  return updated;
+}
+
+export async function withdrawPlaqueUpdateRequest(repo, updateRequestId, requesterEmail) {
+  const email = normalizeEmail(requesterEmail);
+  const upd = await repo.getUpdateRequestById(updateRequestId);
+  if (!upd) throw new ServiceError(404, 'Update request not found.');
+  if (upd.requester_email !== email) {
+    throw new ServiceError(403, 'You can only withdraw your own update requests.');
+  }
+  if (upd.approval_status !== 'pending') {
+    throw new ServiceError(409, 'Only pending update requests can be withdrawn.');
+  }
+
+  const updated = await repo.updateUpdateRequest(upd.id, {
+    approval_status: 'withdrawn',
+  });
+
+  await repo.appendAuditLog({
+    plaque_id: upd.plaque_id,
+    actor_email: email,
+    action: 'update_withdrawn',
+    details: { update_request_id: upd.id },
+  });
+
+  return updated;
+}
+
 const ALLOWED_ADMIN_ROLES = new Set(['admin', 'approver', 'treasurer']);
 
 export async function listApproverUsers(repo) {
@@ -678,6 +735,55 @@ export async function removeApproverUser(repo, actorEmail, targetEmail) {
   }
   await repo.deleteApproverUser(email);
   return { deleted: true, email };
+}
+
+export async function listAdminEvents(repo) {
+  return repo.listEvents({ activeOnly: false });
+}
+
+function generateEventCode(length = 10) {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.randomBytes(length);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+export async function saveEvent(repo, payload) {
+  const name = String(payload.name || '').trim();
+  const startDate = String(payload.start_date || '').trim();
+  const endDate = String(payload.end_date || '').trim();
+  if (!name) throw new ServiceError(400, 'Event name is required.');
+  if (!startDate || !endDate) throw new ServiceError(400, 'Start date and end date are required.');
+  if (endDate < startDate) throw new ServiceError(400, 'End date cannot be before start date.');
+
+  const allowedTypes = Array.isArray(payload.allowed_types) && payload.allowed_types.length > 0
+    ? payload.allowed_types
+    : ['mmb', 'rebirth', 'ayw'];
+  const maxPlaques = Math.min(10, Math.max(1, Number(payload.max_plaques_per_submission || 2)));
+  const volunteerLimit = Math.max(0, Number(payload.volunteer_free_limit ?? 2));
+
+  const data = {
+    name,
+    description: String(payload.description || '').trim() || null,
+    location_override: String(payload.location_override || '').trim() || null,
+    start_date: startDate,
+    end_date: endDate,
+    allow_volunteer_free: payload.allow_volunteer_free !== false,
+    volunteer_free_limit: volunteerLimit,
+    allowed_types: allowedTypes,
+    max_plaques_per_submission: maxPlaques,
+    is_active: payload.is_active !== false,
+  };
+
+  if (payload.id) {
+    const updated = await repo.updateEvent(payload.id, { ...data, public_code: generateEventCode(10) });
+    if (!updated) throw new ServiceError(404, 'Event not found.');
+    return updated;
+  }
+  return repo.createEvent({ ...data, public_code: generateEventCode(10) });
 }
 
 function toLegacyDate(isoDate) {

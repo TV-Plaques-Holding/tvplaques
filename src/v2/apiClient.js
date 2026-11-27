@@ -134,6 +134,20 @@ export async function fetchMyPlaqueHistory(plaqueId, devEmail = '') {
   return res.data;
 }
 
+export async function withdrawMyPlaque(plaqueId, devEmail = '') {
+  const res = await axios.post(`${API_BASE}/my/plaques/${plaqueId}/withdraw`, {}, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.plaque;
+}
+
+export async function withdrawMyUpdateRequest(updateRequestId, devEmail = '') {
+  const res = await axios.post(`${API_BASE}/my/update-requests/${updateRequestId}/withdraw`, {}, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.updateRequest;
+}
+
 export async function fetchAdminUpdateRequests(approvalStatus = '', devEmail = '') {
   const params = approvalStatus ? { approval_status: approvalStatus } : {};
   const res = await axios.get(`${API_BASE}/admin/update-requests`, {
@@ -190,4 +204,18 @@ export async function deleteAdminUser(email, devEmail = '') {
     headers: buildAdminHeaders(devEmail),
   });
   return res.data;
+}
+
+export async function fetchAdminEvents(devEmail = '') {
+  const res = await axios.get(`${API_BASE}/admin/events`, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.events;
+}
+
+export async function saveAdminEvent(eventData, devEmail = '') {
+  const res = await axios.post(`${API_BASE}/admin/events`, eventData, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data.event;
 }

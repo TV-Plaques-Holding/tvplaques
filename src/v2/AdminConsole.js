@@ -45,12 +45,14 @@ import {
   editPlaque,
   fetchAdminPlaqueHistory,
   fetchAdminPlaques,
+  fetchAdminEvents,
   fetchAdminUpdateRequests,
   fetchAdminUsers,
   fetchScheduleRules,
   fetchTvConfigs,
   rejectPlaque,
   rejectUpdateRequest,
+  saveAdminEvent,
   saveAdminUser,
   saveScheduleRule,
   saveTvConfig,
@@ -86,6 +88,19 @@ export default function AdminConsole() {
   const [adminUsers, setAdminUsers] = useState([]);
   const [canManageUsers, setCanManageUsers] = useState(false);
   const [userForm, setUserForm] = useState({ email: '', display_name: '', role: 'approver', is_active: true });
+  const [events, setEvents] = useState([]);
+  const [eventForm, setEventForm] = useState({
+    id: null,
+    name: '',
+    description: '',
+    start_date: '',
+    end_date: '',
+    max_plaques_per_submission: 2,
+    volunteer_free_limit: 2,
+    allow_volunteer_free: true,
+    allowed_types: ['mmb', 'rebirth', 'ayw'],
+    is_active: true,
+  });
   const [tvConfigs, setTvConfigs] = useState([]);
   const activeAdminCount = adminUsers.filter((u) => u.is_active && u.role === 'admin').length;
   const isEditingSelf = Boolean(userForm.email && (signedInEmail || devEmail || '').toLowerCase() === userForm.email.trim().toLowerCase());
@@ -134,16 +149,18 @@ export default function AdminConsole() {
   const loadData = async () => {
     setError('');
     try {
-      const [pList, updList, cList, schedData, usersRes] = await Promise.all([
+      const [pList, updList, cList, schedData, evList, usersRes] = await Promise.all([
         fetchAdminPlaques({}, devEmail),
         fetchAdminUpdateRequests('', devEmail),
         fetchTvConfigs(devEmail),
         fetchScheduleRules(devEmail),
+        fetchAdminEvents(devEmail).catch(() => []),
         fetchAdminUsers(devEmail).then((u) => ({ ok: true, users: u })).catch(() => ({ ok: false, users: [] })),
       ]);
       setPlaques(pList);
       setUpdateRequests(updList || []);
       setTvConfigs(cList);
+      setEvents(evList || []);
       setCanManageUsers(usersRes.ok);
       setAdminUsers(usersRes.users || []);
       setScheduleRules(schedData.rules || []);
@@ -604,6 +621,7 @@ export default function AdminConsole() {
           <Tab label={`Plaques (${filteredPlaques.length} / ${plaques.length})`} />
           <Tab label={`TV Display Configs (${tvConfigs.length})`} />
           <Tab label={`Display ON/OFF Schedule (${scheduleRules.length})`} />
+          <Tab label={`Events (${events.length})`} />
           {canManageUsers && <Tab label={`Admin Users (${adminUsers.length})`} />}
         </Tabs>
 
@@ -1012,6 +1030,14 @@ export default function AdminConsole() {
                       <Stack direction="row" spacing={0.5} flexWrap="wrap">
                         <Chip size="small" label={p.approval_status} color={p.approval_status === 'approved' ? 'success' : 'default'} />
                         {!p.is_public && <Chip size="small" label="Hidden" color="default" />}
+                        {p.event_id && (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            color="info"
+                            label={`Event: ${p.event_name || `#${p.event_id}`}`}
+                          />
+                        )}
                         {p.over_volunteer_limit && (
                           <Chip
                             size="small"
@@ -1024,8 +1050,18 @@ export default function AdminConsole() {
                     <TableCell>
                       <Chip
                         size="small"
-                        label={`${p.payment_status}${p.payment_method ? ` (${p.payment_method})` : ''}`}
-                        color={p.payment_status === 'paid' || p.payment_status === 'not_required' ? 'success' : 'warning'}
+                        label={
+                          p.is_volunteer_free || p.payment_status === 'not_required'
+                            ? 'Free'
+                            : `${p.payment_status}${p.payment_method ? ` (${p.payment_method})` : ''}`
+                        }
+                        color={
+                          p.is_volunteer_free || p.payment_status === 'not_required'
+                            ? 'info'
+                            : p.payment_status === 'paid'
+                              ? 'success'
+                              : 'warning'
+                        }
                       />
                     </TableCell>
                     <TableCell>{p.type_key}</TableCell>
@@ -1297,7 +1333,257 @@ export default function AdminConsole() {
           </Stack>
         )}
 
-        {tab === 3 && canManageUsers && (
+        {tab === 3 && (
+          <Stack spacing={3}>
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                <Typography variant="h6">
+                  {eventForm.id ? `Edit Temple Event #${eventForm.id}` : 'Create Temple Event'}
+                </Typography>
+                {eventForm.id && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() =>
+                      setEventForm({
+                        id: null,
+                        name: '',
+                        description: '',
+                        start_date: '',
+                        end_date: '',
+                        max_plaques_per_submission: 2,
+                        volunteer_free_limit: 2,
+                        allow_volunteer_free: true,
+                        allowed_types: ['mmb', 'rebirth', 'ayw'],
+                        is_active: true,
+                      })
+                    }
+                  >
+                    + New Event
+                  </Button>
+                )}
+              </Stack>
+              <Stack spacing={2}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+                  <TextField
+                    size="small"
+                    label="Event Name"
+                    placeholder="e.g. Fo Qi"
+                    value={eventForm.name}
+                    onChange={(e) => setEventForm({ ...eventForm, name: e.target.value })}
+                    sx={{ minWidth: 220 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="date"
+                    label="Start Date"
+                    InputLabelProps={{ shrink: true }}
+                    value={eventForm.start_date}
+                    onChange={(e) => setEventForm({ ...eventForm, start_date: e.target.value })}
+                  />
+                  <TextField
+                    size="small"
+                    type="date"
+                    label="End Date"
+                    InputLabelProps={{ shrink: true }}
+                    value={eventForm.end_date}
+                    onChange={(e) => setEventForm({ ...eventForm, end_date: e.target.value })}
+                  />
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Max Plaques / Form"
+                    inputProps={{ min: 1, max: 10 }}
+                    value={eventForm.max_plaques_per_submission}
+                    onChange={(e) => setEventForm({ ...eventForm, max_plaques_per_submission: Number(e.target.value || 2) })}
+                    sx={{ width: 150 }}
+                  />
+                  <TextField
+                    size="small"
+                    type="number"
+                    label="Free Quota / Email"
+                    inputProps={{ min: 0, max: 20 }}
+                    value={eventForm.volunteer_free_limit}
+                    onChange={(e) => setEventForm({ ...eventForm, volunteer_free_limit: Number(e.target.value || 0) })}
+                    sx={{ width: 150 }}
+                  />
+                </Stack>
+                <TextField
+                  size="small"
+                  fullWidth
+                  multiline
+                  rows={2}
+                  label="Event Description / Instructions (shown on request form)"
+                  placeholder="e.g. Our Fo Qi is coming up. Master YongHua is offering selected individuals two plaques."
+                  value={eventForm.description}
+                  onChange={(e) => setEventForm({ ...eventForm, description: e.target.value })}
+                />
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                  <Typography variant="body2" sx={{ mr: 1 }}>Allowed Plaque Types:</Typography>
+                  {['mmb', 'rebirth', 'ayw', 'wmmb', 'wrebirth', '49day', 'pre49'].map((t) => (
+                    <FormControlLabel
+                      key={t}
+                      control={
+                        <Checkbox
+                          size="small"
+                          checked={(eventForm.allowed_types || []).includes(t)}
+                          onChange={() => {
+                            const cur = eventForm.allowed_types || [];
+                            const next = cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t];
+                            setEventForm({ ...eventForm, allowed_types: next });
+                          }}
+                        />
+                      }
+                      label={t.toUpperCase()}
+                    />
+                  ))}
+                </Stack>
+                <Stack direction="row" spacing={2} alignItems="center">
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={Boolean(eventForm.allow_volunteer_free)}
+                        onChange={(e) => setEventForm({ ...eventForm, allow_volunteer_free: e.target.checked })}
+                      />
+                    }
+                    label="Allow Free / Volunteer Plaques"
+                  />
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={Boolean(eventForm.is_active)}
+                        onChange={(e) => setEventForm({ ...eventForm, is_active: e.target.checked })}
+                      />
+                    }
+                    label="Active"
+                  />
+                  <Button
+                    variant="contained"
+                    onClick={() =>
+                      saveAdminEvent(eventForm, devEmail)
+                        .then((saved) => {
+                          setStatusMessage(`Event "${saved.name}" saved (ID: ${saved.id}).`);
+                          setEventForm({
+                            id: null,
+                            name: '',
+                            description: '',
+                            start_date: '',
+                            end_date: '',
+                            max_plaques_per_submission: 2,
+                            volunteer_free_limit: 2,
+                            allow_volunteer_free: true,
+                            allowed_types: ['mmb', 'rebirth', 'ayw'],
+                            is_active: true,
+                          });
+                          return loadData();
+                        })
+                        .catch((err) => setError(err.response?.data?.error || err.message))
+                    }
+                  >
+                    {eventForm.id ? 'Update Event' : 'Create Event'}
+                  </Button>
+                  {eventForm.id && (
+                    <Button
+                      onClick={() =>
+                        setEventForm({
+                          id: null,
+                          name: '',
+                          description: '',
+                          start_date: '',
+                          end_date: '',
+                          max_plaques_per_submission: 2,
+                          volunteer_free_limit: 2,
+                          allow_volunteer_free: true,
+                          allowed_types: ['mmb', 'rebirth', 'ayw'],
+                          is_active: true,
+                        })
+                      }
+                    >
+                      Cancel Edit
+                    </Button>
+                  )}
+                </Stack>
+              </Stack>
+            </Paper>
+
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>ID</TableCell>
+                  <TableCell>Event Name</TableCell>
+                  <TableCell>Dates</TableCell>
+                  <TableCell>Max / Free Limit</TableCell>
+                  <TableCell>Allowed Types</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {events.map((ev) => {
+                  const eventCode = ev.public_code || ev.id;
+                  const formUrl = `${window.location.origin}/?mode=event&eventId=${eventCode}`;
+                  return (
+                    <TableRow key={ev.id}>
+                      <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{eventCode}</TableCell>
+                      <TableCell>
+                        <strong>{ev.name}</strong>
+                        {ev.description && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            {ev.description}
+                          </Typography>
+                        )}
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{ev.start_date} → {ev.end_date}</TableCell>
+                      <TableCell>{ev.max_plaques_per_submission || 2} plaques / {ev.volunteer_free_limit} free</TableCell>
+                      <TableCell>{(ev.allowed_types || ['mmb', 'rebirth', 'ayw']).join(', ')}</TableCell>
+                      <TableCell>
+                        <Chip size="small" label={ev.is_active ? 'Active' : 'Inactive'} color={ev.is_active ? 'success' : 'default'} />
+                      </TableCell>
+                      <TableCell>
+                        <Stack direction="row" spacing={1}>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(formUrl);
+                              setStatusMessage(`Copied event form link: ${formUrl}`);
+                            }}
+                          >
+                            Copy Link
+                          </Button>
+                          <Button size="small" variant="outlined" onClick={() => window.open(formUrl, '_blank')}>
+                            Open
+                          </Button>
+                          <Button
+                            size="small"
+                            onClick={() =>
+                              setEventForm({
+                                id: ev.id,
+                                name: ev.name || '',
+                                description: ev.description || '',
+                                start_date: ev.start_date || '',
+                                end_date: ev.end_date || '',
+                                max_plaques_per_submission: ev.max_plaques_per_submission || 2,
+                                volunteer_free_limit: ev.volunteer_free_limit ?? 2,
+                                allow_volunteer_free: ev.allow_volunteer_free !== false,
+                                allowed_types: ev.allowed_types || ['mmb', 'rebirth', 'ayw'],
+                                is_active: ev.is_active !== false,
+                              })
+                            }
+                          >
+                            Edit
+                          </Button>
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </Stack>
+        )}
+
+        {tab === 4 && canManageUsers && (
           <Stack spacing={3}>
             <Paper variant="outlined" sx={{ p: 2 }}>
               <Typography variant="h6" gutterBottom>Add / Update Admin or Approver</Typography>

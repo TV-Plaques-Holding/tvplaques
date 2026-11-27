@@ -19,9 +19,13 @@ import {
   rejectPlaqueUpdateRequest,
   updateUpdateRequestPayment,
   getPlaqueHistory,
+  withdrawPlaqueRequest,
+  withdrawPlaqueUpdateRequest,
   listApproverUsers,
   saveApproverUser,
   removeApproverUser,
+  listAdminEvents,
+  saveEvent,
   getTvFeed,
 } from './services/plaqueService.js';
 import {
@@ -137,6 +141,20 @@ export default {
           return json(403, { error: 'Access denied' }, env);
         }
         return json(200, data, env);
+      }
+
+      const myWithdrawPlaqueMatch = path.match(/^\/api\/my\/plaques\/([^/]+)\/withdraw$/);
+      if (request.method === 'POST' && myWithdrawPlaqueMatch) {
+        const email = await requireAuthenticatedEmail(request, env);
+        const plaque = await withdrawPlaqueRequest(repo, myWithdrawPlaqueMatch[1], email);
+        return json(200, { plaque }, env);
+      }
+
+      const myWithdrawUpdMatch = path.match(/^\/api\/my\/update-requests\/([^/]+)\/withdraw$/);
+      if (request.method === 'POST' && myWithdrawUpdMatch) {
+        const email = await requireAuthenticatedEmail(request, env);
+        const updateRequest = await withdrawPlaqueUpdateRequest(repo, myWithdrawUpdMatch[1], email);
+        return json(200, { updateRequest }, env);
       }
 
       if (request.method === 'GET' && path === '/api/tv/feed') {
@@ -317,6 +335,19 @@ export default {
         const user = await requireWorkerApprover(request, repo, env, ['admin']);
         const result = await removeApproverUser(repo, user.email, decodeURIComponent(adminUserDelMatch[1]));
         return json(200, result, env);
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/events') {
+        await requireWorkerApprover(request, repo, env, ['admin', 'approver']);
+        const events = await listAdminEvents(repo);
+        return json(200, { events }, env);
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/events') {
+        await requireWorkerApprover(request, repo, env, ['admin', 'approver']);
+        const body = await request.json();
+        const event = await saveEvent(repo, body);
+        return json(200, { event }, env);
       }
 
       if (request.method === 'POST' && path === '/api/webhooks/payment') {

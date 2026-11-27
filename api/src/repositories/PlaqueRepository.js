@@ -69,8 +69,12 @@ export class InMemoryPlaqueRepository {
     return this.events.filter((e) => !activeOnly || e.is_active);
   }
 
-  async getEventById(eventId) {
-    return this.events.find((e) => Number(e.id) === Number(eventId)) || null;
+  async getEventById(eventIdOrCode) {
+    const raw = String(eventIdOrCode ?? '').trim();
+    if (!raw) return null;
+    return (
+      this.events.find((e) => e.public_code === raw || Number(e.id) === Number(raw)) || null
+    );
   }
 
   async createEvent(eventData) {
@@ -79,6 +83,8 @@ export class InMemoryPlaqueRepository {
       id: this._nextEventId++,
       allow_volunteer_free: true,
       volunteer_free_limit: 2,
+      allowed_types: ['mmb', 'rebirth', 'ayw'],
+      max_plaques_per_submission: 2,
       is_active: true,
       ...eventData,
       created_at: now,
@@ -86,6 +92,19 @@ export class InMemoryPlaqueRepository {
     };
     this.events.push(record);
     return record;
+  }
+
+  async updateEvent(id, eventData) {
+    const idx = this.events.findIndex((e) => Number(e.id) === Number(id));
+    if (idx === -1) return null;
+    this.events[idx] = {
+      ...this.events[idx],
+      ...eventData,
+      public_code: this.events[idx].public_code || eventData.public_code,
+      id: this.events[idx].id,
+      updated_at: new Date().toISOString(),
+    };
+    return this.events[idx];
   }
 
   async countVolunteerFreePlaques(eventId, normalizedEmail) {

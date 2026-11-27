@@ -42,17 +42,107 @@ export class D1PlaqueRepository {
     return row ? { ...row, requires_payment: Boolean(row.requires_payment), is_active: Boolean(row.is_active) } : null;
   }
 
+  _mapEventRow(r) {
+    if (!r) return null;
+    let allowedTypes = ['mmb', 'rebirth', 'ayw'];
+    if (r.allowed_types_json) {
+      try {
+        const parsed = JSON.parse(r.allowed_types_json);
+        if (Array.isArray(parsed) && parsed.length > 0) allowedTypes = parsed;
+      } catch {
+        // fallback to default
+      }
+    }
+    return {
+      ...r,
+      allow_volunteer_free: Boolean(r.allow_volunteer_free),
+      is_active: Boolean(r.is_active),
+      allowed_types: allowedTypes,
+      max_plaques_per_submission: Number(r.max_plaques_per_submission || 2),
+    };
+  }
+
   async listEvents({ activeOnly = true } = {}) {
     const sql = activeOnly
       ? 'SELECT * FROM events WHERE is_active = 1 ORDER BY start_date DESC'
       : 'SELECT * FROM events ORDER BY start_date DESC';
     const { results } = await this.db.prepare(sql).all();
-    return results.map((r) => ({ ...r, allow_volunteer_free: Boolean(r.allow_volunteer_free), is_active: Boolean(r.is_active) }));
+    return results.map((r) => this._mapEventRow(r));
   }
 
-  async getEventById(eventId) {
-    const row = await this.db.prepare('SELECT * FROM events WHERE id = ?').bind(eventId).first();
-    return row ? { ...row, allow_volunteer_free: Boolean(row.allow_volunteer_free), is_active: Boolean(row.is_active) } : null;
+  async getEventById(eventIdOrCode) {
+    const raw = String(eventIdOrCode ?? '').trim();
+    if (!raw) return null;
+    const byCode = await this.db.prepare('SELECT * FROM events WHERE public_code = ?').bind(raw).first();
+    if (byCode) return this._mapEventRow(byCode);
+    if (/^\d+$/.test(raw)) {
+      const byId = await this.db.prepare('SELECT * FROM events WHERE id = ?').bind(Number(raw)).first();
+      return this._mapEventRow(byId);
+    }
+    return null;
+  }
+
+  async createEvent(eventData) {
+    const res = await this.db
+      .prepare(
+        `INSERT INTO events (
+          name, description, location_override, start_date, end_date,
+          allow_volunteer_free, volunteer_free_limit, allowed_types_json,
+          max_plaques_per_submission, public_code, is_active
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        eventData.name,
+        eventData.description ?? null,
+        eventData.location_override ?? null,
+        eventData.start_date,
+        eventData.end_date,
+        eventData.allow_volunteer_free === false ? 0 : 1,
+        Number(eventData.volunteer_free_limit ?? 2),
+        JSON.stringify(eventData.allowed_types || ['mmb', 'rebirth', 'ayw']),
+        Number(eventData.max_plaques_per_submission ?? 2),
+        eventData.public_code ?? null,
+        eventData.is_active === false ? 0 : 1
+      )
+      .run();
+    const newId = res.meta?.last_row_id;
+    return this.getEventById(newId);
+  }
+
+  async updateEvent(id, eventData) {
+    await this.db
+      .prepare(
+        `UPDATE events SET
+          name = ?,
+          description = ?,
+          location_override = ?,
+          start_date = ?,
+          end_date = ?,
+          allow_volunteer_free = ?,
+          volunteer_free_limit = ?,
+          allowed_types_json = ?,
+          max_plaques_per_submission = ?,
+          public_code = COALESCE(public_code, ?),
+          is_active = ?,
+          updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .bind(
+        eventData.name,
+        eventData.description ?? null,
+        eventData.location_override ?? null,
+        eventData.start_date,
+        eventData.end_date,
+        eventData.allow_volunteer_free === false ? 0 : 1,
+        Number(eventData.volunteer_free_limit ?? 2),
+        JSON.stringify(eventData.allowed_types || ['mmb', 'rebirth', 'ayw']),
+        Number(eventData.max_plaques_per_submission ?? 2),
+        eventData.public_code ?? null,
+        eventData.is_active === false ? 0 : 1,
+        Number(id)
+      )
+      .run();
+    return this.getEventById(id);
   }
 
   async countVolunteerFreePlaques(eventId, normalizedEmail) {

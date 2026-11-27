@@ -25,6 +25,10 @@ import {
   listApproverUsers,
   saveApproverUser,
   removeApproverUser,
+  listAdminEvents,
+  saveEvent,
+  withdrawPlaqueRequest,
+  withdrawPlaqueUpdateRequest,
   ServiceError,
 } from '../src/services/plaqueService.js';
 
@@ -403,4 +407,73 @@ test('Admin user management adds, updates, removes, and prevents self-removal', 
 
   await removeApproverUser(repo, 'admin@bodhilight.org', 'helper@bodhilight.org');
   assert.equal((await listApproverUsers(repo)).length, 1);
+});
+
+test('Sangha can create and update temple events with allowed types and max plaques', async () => {
+  const repo = new InMemoryPlaqueRepository();
+  const created = await saveEvent(repo, {
+    name: 'Fo Qi 2026',
+    description: 'Master YongHua is offering two plaques.',
+    start_date: '2026-12-01',
+    end_date: '2026-12-07',
+    max_plaques_per_submission: 2,
+    volunteer_free_limit: 2,
+    allowed_types: ['mmb', 'rebirth', 'ayw'],
+  });
+  assert.equal(created.name, 'Fo Qi 2026');
+  assert.equal(created.max_plaques_per_submission, 2);
+  assert.ok(created.public_code && created.public_code.length === 10);
+  const byCode = await repo.getEventById(created.public_code);
+  assert.equal(byCode.id, created.id);
+
+  const updated = await saveEvent(repo, {
+    id: created.id,
+    name: 'Fo Qi 2026 Updated',
+    start_date: '2026-12-01',
+    end_date: '2026-12-08',
+    max_plaques_per_submission: 3,
+  });
+  assert.equal(updated.name, 'Fo Qi 2026 Updated');
+  assert.equal(updated.max_plaques_per_submission, 3);
+  assert.equal((await listAdminEvents(repo)).length, 1);
+});
+
+test('Users can withdraw their own pending plaque and update requests, but not approved ones', async () => {
+  const repo = new InMemoryPlaqueRepository();
+  const created = await submitPlaqueRequest(repo, {
+    requester_email: 'member@example.com',
+    type_key: 'mmb',
+    beneficiary: 'Pending Bene',
+    duration_kind: 'months',
+    months: 1,
+    start_date: '2026-11-26',
+    locations: ['DTT'],
+  });
+  const withdrawn = await withdrawPlaqueRequest(repo, created.plaque.id, 'member@example.com');
+  assert.equal(withdrawn.approval_status, 'withdrawn');
+
+  await assert.rejects(
+    () => withdrawPlaqueRequest(repo, created.plaque.id, 'member@example.com'),
+    (err) => err instanceof ServiceError && err.status === 409
+  );
+  await assert.rejects(
+    () => submitPlaqueUpdateRequest(repo, created.plaque.id, 'member@example.com', { proposed_beneficiary: 'Nope' }),
+    (err) => err instanceof ServiceError && err.status === 409
+  );
+
+  const created2 = await submitPlaqueRequest(repo, {
+    requester_email: 'member@example.com',
+    type_key: 'mmb',
+    beneficiary: 'Approved Bene',
+    duration_kind: 'months',
+    months: 1,
+    start_date: '2026-11-26',
+    locations: ['DTT'],
+  });
+  await approvePlaque(repo, created2.plaque.id, 'admin@bodhilight.org');
+  const upd = await submitPlaqueUpdateRequest(repo, created2.plaque.id, 'member@example.com', {
+    proposed_beneficiary: 'Changed Bene',
+  });
+  const withdrawnUpd = await withdrawPlaqueUpdateRequest(repo, upd.id, 'member@example.com');
+  assert.equal(withdrawnUpd.approval_status, 'withdrawn');
 });

@@ -25,6 +25,8 @@ import {
   fetchMyPlaqueHistory,
   fetchMyPlaques,
   submitPlaqueUpdateRequest,
+  withdrawMyPlaque,
+  withdrawMyUpdateRequest,
 } from './apiClient';
 
 export default function MyPlaques() {
@@ -210,6 +212,7 @@ export default function MyPlaques() {
       approved: 'Approved',
       override_approved: 'Approved (Override)',
       rejected: 'Rejected',
+      withdrawn: 'Withdrawn',
       unapproved: 'Approval Revoked',
       payment_updated: 'Payment Updated',
       visibility_changed: 'Visibility Changed',
@@ -217,6 +220,7 @@ export default function MyPlaques() {
       update_requested: 'Update Requested',
       update_merged: 'Update Approved & Applied',
       update_rejected: 'Update Rejected',
+      update_withdrawn: 'Update Withdrawn',
       update_payment_updated: 'Update Payment Updated',
       email_sent: 'Email Sent',
       email_skipped: 'Email Not Sent',
@@ -228,6 +232,10 @@ export default function MyPlaques() {
 
     if (entry.action === 'created') {
       lines.push('Plaque request submitted.');
+    } else if (entry.action === 'withdrawn') {
+      lines.push('Plaque request was withdrawn by requester.');
+    } else if (entry.action === 'update_withdrawn') {
+      lines.push(`Update request${d?.update_request_id ? ` (${d.update_request_id})` : ''} was withdrawn by requester.`);
     } else if (entry.action === 'approved' || entry.action === 'override_approved') {
       lines.push(`Approved for TV display${d?.payment_status ? ` (Payment: ${d.payment_status})` : ''}.`);
     } else if (entry.action === 'rejected') {
@@ -378,11 +386,55 @@ export default function MyPlaques() {
                 <TableCell><Chip size="small" label={p.payment_status} color={p.payment_status === 'paid' || p.payment_status === 'not_required' ? 'success' : 'warning'} /></TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'nowrap' }}>
-                    <Button size="small" variant="outlined" sx={{ whiteSpace: 'nowrap' }} onClick={() => openUpdateDialog(p)}>Request Update</Button>
-                    <Button size="small" variant="outlined" sx={{ whiteSpace: 'nowrap' }} color={p.is_public ? 'warning' : 'success'} onClick={() => handleQuickVisibilityRequest(p)}>
-                      {p.is_public ? 'Request Hide' : 'Request Unhide'}
-                    </Button>
+                    {p.approval_status !== 'withdrawn' && (() => {
+                      const pendingVisReq = updateRequests.find(
+                        (u) =>
+                          u.plaque_id === p.id &&
+                          u.approval_status === 'pending' &&
+                          u.proposed_is_public !== null &&
+                          u.proposed_is_public !== undefined
+                      );
+                      return (
+                        <>
+                          <Button size="small" variant="outlined" sx={{ whiteSpace: 'nowrap' }} onClick={() => openUpdateDialog(p)}>Request Update</Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            sx={{ whiteSpace: 'nowrap' }}
+                            disabled={Boolean(pendingVisReq)}
+                            color={pendingVisReq ? 'inherit' : (p.is_public ? 'warning' : 'success')}
+                            onClick={() => handleQuickVisibilityRequest(p)}
+                          >
+                            {pendingVisReq
+                              ? (pendingVisReq.proposed_is_public ? 'Unhide Requested' : 'Hide Requested')
+                              : (p.is_public ? 'Request Hide' : 'Request Unhide')}
+                          </Button>
+                        </>
+                      );
+                    })()}
                     <Button size="small" sx={{ whiteSpace: 'nowrap' }} onClick={() => openHistory(p.id)}>History</Button>
+                    {p.approval_status === 'pending' && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        sx={{ whiteSpace: 'nowrap' }}
+                        onClick={async () => {
+                          if (!window.confirm(`Withdraw pending plaque request ${p.id}?`)) return;
+                          setError('');
+                          setStatusMessage('');
+                          try {
+                            await withdrawMyPlaque(p.id, devEmail);
+                            setStatusMessage(`Plaque request ${p.id} withdrawn.`);
+                            await loadMyData();
+                          } catch (err) {
+                            setError(err.response?.data?.error || err.message || 'Failed to withdraw request.');
+                          }
+                        }}
+                      >
+                        Withdraw
+                      </Button>
+                    )}
                   </Box>
                 </TableCell>
               </TableRow>
@@ -402,6 +454,7 @@ export default function MyPlaques() {
                   <TableCell>Requested Changes</TableCell>
                   <TableCell>Payment</TableCell>
                   <TableCell>Approval</TableCell>
+                  <TableCell>Actions</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -431,6 +484,29 @@ export default function MyPlaques() {
                         <Typography variant="caption" color="text.secondary" display="block">
                           Reviewed: {String(u.reviewed_at).slice(0, 16).replace('T', ' ')}
                         </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {u.approval_status === 'pending' && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          onClick={async () => {
+                            if (!window.confirm(`Withdraw pending update request ${u.id}?`)) return;
+                            setError('');
+                            setStatusMessage('');
+                            try {
+                              await withdrawMyUpdateRequest(u.id, devEmail);
+                              setStatusMessage(`Update request ${u.id} withdrawn.`);
+                              await loadMyData();
+                            } catch (err) {
+                              setError(err.response?.data?.error || err.message || 'Failed to withdraw update request.');
+                            }
+                          }}
+                        >
+                          Withdraw
+                        </Button>
                       )}
                     </TableCell>
                   </TableRow>
