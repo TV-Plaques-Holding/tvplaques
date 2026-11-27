@@ -10,14 +10,21 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
   FormControlLabel,
+  InputLabel,
+  ListItemText,
+  MenuItem,
   Paper,
+  Select,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
+  TablePagination,
   TableRow,
+  TableSortLabel,
   TextField,
   Typography,
 } from '@mui/material';
@@ -40,6 +47,30 @@ export default function MyPlaques() {
   const [updateRequests, setUpdateRequests] = useState([]);
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+
+  // Plaque table controls
+  const [plaqueQuickView, setPlaqueQuickView] = useState('all');
+  const [plaqueSearch, setPlaqueSearch] = useState('');
+  const [plaqueSearchLogic, setPlaqueSearchLogic] = useState('AND');
+  const [plaqueTypeFilter, setPlaqueTypeFilter] = useState([]);
+  const [plaquePaymentFilter, setPlaquePaymentFilter] = useState([]);
+  const [plaqueDateFrom, setPlaqueDateFrom] = useState('');
+  const [plaqueDateTo, setPlaqueDateTo] = useState('');
+  const [plaqueSortBy, setPlaqueSortBy] = useState('id');
+  const [plaqueSortDir, setPlaqueSortDir] = useState('desc');
+  const [plaquePage, setPlaquePage] = useState(0);
+  const [plaqueRowsPerPage, setPlaqueRowsPerPage] = useState(10);
+
+  // Update request table controls
+  const [updQuickView, setUpdQuickView] = useState('all');
+  const [updSearch, setUpdSearch] = useState('');
+  const [updSearchLogic, setUpdSearchLogic] = useState('AND');
+  const [updKindFilter, setUpdKindFilter] = useState([]);
+  const [updPaymentFilter, setUpdPaymentFilter] = useState([]);
+  const [updSortBy, setUpdSortBy] = useState('id');
+  const [updSortDir, setUpdSortDir] = useState('desc');
+  const [updPage, setUpdPage] = useState(0);
+  const [updRowsPerPage, setUpdRowsPerPage] = useState(10);
 
   const [updateTarget, setUpdateTarget] = useState(null);
   const [updateForm, setUpdateForm] = useState({
@@ -294,7 +325,7 @@ export default function MyPlaques() {
   };
 
   return (
-    <Container maxWidth="lg" sx={{ py: 4 }}>
+    <Container maxWidth={false} sx={{ py: 3, px: { xs: 1.5, md: 3 } }}>
       <Paper sx={{ p: 3 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
           <Typography variant="h4">My Plaque Requests</Typography>
@@ -341,20 +372,227 @@ export default function MyPlaques() {
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {statusMessage && <Alert severity="success" sx={{ mb: 2 }}>{statusMessage}</Alert>}
 
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>ID</TableCell>
-              <TableCell>Type</TableCell>
-              <TableCell>Beneficiary / Sponsor</TableCell>
-              <TableCell>Dates</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Payment</TableCell>
-              <TableCell>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {plaques.map((p) => (
+        {(() => {
+          const d = new Date();
+          const todayIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          const isPlaqueActiveWindow = (p) => (!p.end_date || p.end_date >= todayIso);
+          const matchesQuickView = (p, view) => {
+            if (view === 'all') return true;
+            if (view === 'pending') return p.approval_status === 'pending';
+            if (view === 'approved') return p.approval_status === 'approved';
+            if (view === 'showing_now') {
+              return p.approval_status === 'approved' && Boolean(p.is_public) && p.start_date <= todayIso && isPlaqueActiveWindow(p);
+            }
+            if (view === 'showing_future') {
+              return p.approval_status === 'approved' && Boolean(p.is_public) && p.start_date > todayIso;
+            }
+            if (view === 'withdrawn') return p.approval_status === 'withdrawn';
+            if (view === 'hidden_active') {
+              return p.approval_status === 'approved' && !p.is_public && isPlaqueActiveWindow(p);
+            }
+            return true;
+          };
+
+          const plaqueViews = [
+            { key: 'all', label: `All (${plaques.length})`, color: 'primary' },
+            { key: 'pending', label: `Pending (${plaques.filter((p) => matchesQuickView(p, 'pending')).length})`, color: 'warning' },
+            { key: 'approved', label: `Approved (${plaques.filter((p) => matchesQuickView(p, 'approved')).length})`, color: 'success' },
+            { key: 'showing_now', label: `Actively Showing (${plaques.filter((p) => matchesQuickView(p, 'showing_now')).length})`, color: 'success' },
+            { key: 'showing_future', label: `Showing in Future (${plaques.filter((p) => matchesQuickView(p, 'showing_future')).length})`, color: 'info' },
+            { key: 'withdrawn', label: `Withdrawn (${plaques.filter((p) => matchesQuickView(p, 'withdrawn')).length})`, color: 'inherit' },
+            { key: 'hidden_active', label: `Hidden (${plaques.filter((p) => matchesQuickView(p, 'hidden_active')).length})`, color: 'secondary' },
+          ];
+
+          const searchTerms = plaqueSearch.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+          const filteredPlaques = plaques.filter((p) => {
+            if (!matchesQuickView(p, plaqueQuickView)) return false;
+            if (searchTerms.length > 0) {
+              const hay = `${p.id} ${p.beneficiary} ${p.sponsor} ${p.type_key} ${p.event_name || ''}`.toLowerCase();
+              const matched = plaqueSearchLogic === 'AND'
+                ? searchTerms.every((t) => hay.includes(t))
+                : searchTerms.some((t) => hay.includes(t));
+              if (!matched) return false;
+            }
+            if (plaqueTypeFilter.length > 0 && !plaqueTypeFilter.includes(p.type_key)) return false;
+            if (plaquePaymentFilter.length > 0) {
+              const payBucket = (p.is_volunteer_free || p.payment_status === 'not_required') ? 'free' : p.payment_status;
+              if (!plaquePaymentFilter.includes(payBucket)) return false;
+            }
+            if (plaqueDateFrom && p.end_date && p.end_date < plaqueDateFrom) return false;
+            if (plaqueDateTo && p.start_date > plaqueDateTo) return false;
+            return true;
+          });
+
+          const sortedPlaques = [...filteredPlaques].sort((a, b) => {
+            const val = (item) => {
+              if (plaqueSortBy === 'dates') return item.start_date || '';
+              if (plaqueSortBy === 'status') return item.approval_status || '';
+              if (plaqueSortBy === 'payment') return (item.is_volunteer_free || item.payment_status === 'not_required') ? 'free' : (item.payment_status || '');
+              return String(item[plaqueSortBy] || '');
+            };
+            const cmp = val(a).localeCompare(val(b), undefined, { numeric: true, sensitivity: 'base' });
+            return plaqueSortDir === 'asc' ? cmp : -cmp;
+          });
+
+          const pagedPlaques = sortedPlaques.slice(plaquePage * plaqueRowsPerPage, plaquePage * plaqueRowsPerPage + plaqueRowsPerPage);
+          const togglePlaqueSort = (col) => {
+            if (plaqueSortBy === col) {
+              setPlaqueSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+            } else {
+              setPlaqueSortBy(col);
+              setPlaqueSortDir('asc');
+            }
+            setPlaquePage(0);
+          };
+
+          return (
+            <>
+              <Stack direction="row" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" useFlexGap alignItems="center">
+                {plaqueViews.map((qv) => (
+                  <Button
+                    key={qv.key}
+                    size="small"
+                    variant={plaqueQuickView === qv.key ? 'contained' : 'outlined'}
+                    color={qv.color}
+                    onClick={() => {
+                      setPlaqueQuickView(qv.key);
+                      setPlaquePage(0);
+                    }}
+                  >
+                    {qv.label}
+                  </Button>
+                ))}
+              </Stack>
+
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: 'center' }} flexWrap="wrap">
+                <TextField
+                  size="small"
+                  label="Search (comma-separated)"
+                  value={plaqueSearch}
+                  onChange={(e) => { setPlaqueSearch(e.target.value); setPlaquePage(0); }}
+                  sx={{ minWidth: 220, flex: 1 }}
+                />
+                <FormControl size="small" sx={{ minWidth: 90 }}>
+                  <InputLabel>Match</InputLabel>
+                  <Select label="Match" value={plaqueSearchLogic} onChange={(e) => { setPlaqueSearchLogic(e.target.value); setPlaquePage(0); }}>
+                    <MenuItem value="AND">AND</MenuItem>
+                    <MenuItem value="OR">OR</MenuItem>
+                  </Select>
+                </FormControl>
+                <FormControl size="small" sx={{ minWidth: 130 }}>
+                  <InputLabel>Type</InputLabel>
+                  <Select
+                    multiple
+                    label="Type"
+                    value={plaqueTypeFilter}
+                    onChange={(e) => { setPlaqueTypeFilter(e.target.value); setPlaquePage(0); }}
+                    renderValue={(sel) => sel.join(', ')}
+                  >
+                    {['mmb', 'rebirth', 'ayw', 'wmmb', 'wrebirth', '49day', 'pre49'].map((t) => (
+                      <MenuItem key={t} value={t}>
+                        <Checkbox size="small" checked={plaqueTypeFilter.includes(t)} />
+                        <ListItemText primary={t} />
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <FormControl size="small" sx={{ minWidth: 130 }}>
+                  <InputLabel>Payment</InputLabel>
+                  <Select
+                    multiple
+                    label="Payment"
+                    value={plaquePaymentFilter}
+                    onChange={(e) => { setPlaquePaymentFilter(e.target.value); setPlaquePage(0); }}
+                    renderValue={(sel) => sel.join(', ')}
+                  >
+                    {['free', 'unpaid', 'paid'].map((pay) => (
+                      <MenuItem key={pay} value={pay}>
+                        <Checkbox size="small" checked={plaquePaymentFilter.includes(pay)} />
+                        <ListItemText primary={pay} />
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <TextField
+                  size="small"
+                  type="date"
+                  label="Active From"
+                  InputLabelProps={{ shrink: true }}
+                  value={plaqueDateFrom}
+                  onChange={(e) => { setPlaqueDateFrom(e.target.value); setPlaquePage(0); }}
+                  sx={{ width: 145 }}
+                />
+                <TextField
+                  size="small"
+                  type="date"
+                  label="Active To"
+                  InputLabelProps={{ shrink: true }}
+                  value={plaqueDateTo}
+                  onChange={(e) => { setPlaqueDateTo(e.target.value); setPlaquePage(0); }}
+                  sx={{ width: 145 }}
+                />
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => {
+                    setPlaqueQuickView('all');
+                    setPlaqueSearch('');
+                    setPlaqueTypeFilter([]);
+                    setPlaquePaymentFilter([]);
+                    setPlaqueDateFrom('');
+                    setPlaqueDateTo('');
+                    setPlaquePage(0);
+                  }}
+                >
+                  Reset
+                </Button>
+              </Stack>
+
+              <Box sx={{ overflowX: 'auto' }}>
+                <Table size="small" sx={{ '& td, & th': { px: 1, py: 0.75 } }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>
+                        <TableSortLabel active={plaqueSortBy === 'id'} direction={plaqueSortBy === 'id' ? plaqueSortDir : 'asc'} onClick={() => togglePlaqueSort('id')}>
+                          ID
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell>
+                        <TableSortLabel active={plaqueSortBy === 'type_key'} direction={plaqueSortBy === 'type_key' ? plaqueSortDir : 'asc'} onClick={() => togglePlaqueSort('type_key')}>
+                          Type
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell>
+                        <TableSortLabel active={plaqueSortBy === 'beneficiary'} direction={plaqueSortBy === 'beneficiary' ? plaqueSortDir : 'asc'} onClick={() => togglePlaqueSort('beneficiary')}>
+                          Beneficiary / Sponsor
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell>
+                        <TableSortLabel active={plaqueSortBy === 'dates'} direction={plaqueSortBy === 'dates' ? plaqueSortDir : 'asc'} onClick={() => togglePlaqueSort('dates')}>
+                          Dates
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell>
+                        <TableSortLabel active={plaqueSortBy === 'status'} direction={plaqueSortBy === 'status' ? plaqueSortDir : 'asc'} onClick={() => togglePlaqueSort('status')}>
+                          Status
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell>
+                        <TableSortLabel active={plaqueSortBy === 'payment'} direction={plaqueSortBy === 'payment' ? plaqueSortDir : 'asc'} onClick={() => togglePlaqueSort('payment')}>
+                          Payment
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell>Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {pagedPlaques.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                          No matching plaque requests.
+                        </TableCell>
+                      </TableRow>
+                    ) : pagedPlaques.map((p) => (
               <TableRow key={p.id}>
                 <TableCell>{p.id}</TableCell>
                 <TableCell>{p.type_key}</TableCell>
@@ -362,7 +600,10 @@ export default function MyPlaques() {
                   <div><strong>{p.beneficiary}</strong></div>
                   <div>{p.sponsor}</div>
                 </TableCell>
-                <TableCell>{p.start_date} → {p.end_date || 'Permanent'}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap', fontSize: '0.82rem' }}>
+                  <div>{p.start_date} →</div>
+                  <div>{p.end_date || 'Permanent'}</div>
+                </TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'nowrap' }}>
                     <Chip
@@ -383,7 +624,19 @@ export default function MyPlaques() {
                     </Typography>
                   )}
                 </TableCell>
-                <TableCell><Chip size="small" label={p.payment_status} color={p.payment_status === 'paid' || p.payment_status === 'not_required' ? 'success' : 'warning'} /></TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  <Chip
+                    size="small"
+                    label={p.is_volunteer_free || p.payment_status === 'not_required' ? 'Free' : p.payment_status}
+                    color={
+                      p.is_volunteer_free || p.payment_status === 'not_required'
+                        ? 'info'
+                        : p.payment_status === 'paid'
+                          ? 'success'
+                          : 'warning'
+                    }
+                  />
+                </TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'nowrap' }}>
                     {p.approval_status !== 'withdrawn' && (() => {
@@ -439,26 +692,177 @@ export default function MyPlaques() {
                 </TableCell>
               </TableRow>
             ))}
-          </TableBody>
-        </Table>
+                  </TableBody>
+                </Table>
+              </Box>
+              <TablePagination
+                component="div"
+                count={sortedPlaques.length}
+                page={plaquePage}
+                onPageChange={(_, p) => setPlaquePage(p)}
+                rowsPerPage={plaqueRowsPerPage}
+                onRowsPerPageChange={(e) => { setPlaqueRowsPerPage(parseInt(e.target.value, 10)); setPlaquePage(0); }}
+                rowsPerPageOptions={[10, 25, 50, 100]}
+              />
+            </>
+          );
+        })()}
 
-        {updateRequests.length > 0 && (
+        {updateRequests.length > 0 && (() => {
+          const updViews = [
+            { key: 'all', label: `All (${updateRequests.length})`, color: 'primary' },
+            { key: 'pending', label: `Pending (${updateRequests.filter((u) => u.approval_status === 'pending').length})`, color: 'warning' },
+            { key: 'approved', label: `Approved (${updateRequests.filter((u) => u.approval_status === 'approved').length})`, color: 'success' },
+            { key: 'rejected', label: `Rejected (${updateRequests.filter((u) => u.approval_status === 'rejected').length})`, color: 'error' },
+            { key: 'withdrawn', label: `Withdrawn (${updateRequests.filter((u) => u.approval_status === 'withdrawn').length})`, color: 'inherit' },
+          ];
+          const uTerms = updSearch.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+          const filteredUpd = updateRequests.filter((u) => {
+            if (updQuickView !== 'all' && u.approval_status !== updQuickView) return false;
+            if (uTerms.length > 0) {
+              const hay = `${u.id} ${u.plaque_id} ${u.update_kind} ${u.proposed_beneficiary || ''} ${u.proposed_sponsor || ''} ${u.notes || ''}`.toLowerCase();
+              const matched = updSearchLogic === 'AND' ? uTerms.every((t) => hay.includes(t)) : uTerms.some((t) => hay.includes(t));
+              if (!matched) return false;
+            }
+            if (updKindFilter.length > 0 && !updKindFilter.includes(u.update_kind)) return false;
+            if (updPaymentFilter.length > 0 && !updPaymentFilter.includes(u.payment_status)) return false;
+            return true;
+          });
+          const sortedUpd = [...filteredUpd].sort((a, b) => {
+            const cmp = String(a[updSortBy] || '').localeCompare(String(b[updSortBy] || ''), undefined, { numeric: true, sensitivity: 'base' });
+            return updSortDir === 'asc' ? cmp : -cmp;
+          });
+          const pagedUpd = sortedUpd.slice(updPage * updRowsPerPage, updPage * updRowsPerPage + updRowsPerPage);
+          const toggleUpdSort = (col) => {
+            if (updSortBy === col) {
+              setUpdSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+            } else {
+              setUpdSortBy(col);
+              setUpdSortDir('asc');
+            }
+            setUpdPage(0);
+          };
+
+          return (
           <Box sx={{ mt: 4 }}>
             <Typography variant="h6" gutterBottom>My Update Requests</Typography>
+            <Stack direction="row" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" useFlexGap alignItems="center">
+              {updViews.map((qv) => (
+                <Button
+                  key={qv.key}
+                  size="small"
+                  variant={updQuickView === qv.key ? 'contained' : 'outlined'}
+                  color={qv.color}
+                  onClick={() => { setUpdQuickView(qv.key); setUpdPage(0); }}
+                >
+                  {qv.label}
+                </Button>
+              ))}
+            </Stack>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: 'center' }} flexWrap="wrap">
+              <TextField
+                size="small"
+                label="Search Update Requests (comma-separated)"
+                value={updSearch}
+                onChange={(e) => { setUpdSearch(e.target.value); setUpdPage(0); }}
+                sx={{ minWidth: 220, flex: 1 }}
+              />
+              <FormControl size="small" sx={{ minWidth: 90 }}>
+                <InputLabel>Match</InputLabel>
+                <Select label="Match" value={updSearchLogic} onChange={(e) => { setUpdSearchLogic(e.target.value); setUpdPage(0); }}>
+                  <MenuItem value="AND">AND</MenuItem>
+                  <MenuItem value="OR">OR</MenuItem>
+                </Select>
+              </FormControl>
+              <FormControl size="small" sx={{ minWidth: 140 }}>
+                <InputLabel>Kind</InputLabel>
+                <Select
+                  multiple
+                  label="Kind"
+                  value={updKindFilter}
+                  onChange={(e) => { setUpdKindFilter(e.target.value); setUpdPage(0); }}
+                  renderValue={(sel) => sel.join(', ')}
+                >
+                  {['correction', 'extend', 'make_permanent', 'hide', 'unhide', 'combined'].map((k) => (
+                    <MenuItem key={k} value={k}>
+                      <Checkbox size="small" checked={updKindFilter.includes(k)} />
+                      <ListItemText primary={k} />
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl size="small" sx={{ minWidth: 140 }}>
+                <InputLabel>Payment</InputLabel>
+                <Select
+                  multiple
+                  label="Payment"
+                  value={updPaymentFilter}
+                  onChange={(e) => { setUpdPaymentFilter(e.target.value); setUpdPage(0); }}
+                  renderValue={(sel) => sel.join(', ')}
+                >
+                  {['not_required', 'unpaid', 'paid'].map((pay) => (
+                    <MenuItem key={pay} value={pay}>
+                      <Checkbox size="small" checked={updPaymentFilter.includes(pay)} />
+                      <ListItemText primary={pay} />
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  setUpdQuickView('all');
+                  setUpdSearch('');
+                  setUpdKindFilter([]);
+                  setUpdPaymentFilter([]);
+                  setUpdPage(0);
+                }}
+              >
+                Reset
+              </Button>
+            </Stack>
+            <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell>Request ID</TableCell>
-                  <TableCell>Plaque ID</TableCell>
-                  <TableCell>Kind</TableCell>
+                  <TableCell>
+                    <TableSortLabel active={updSortBy === 'id'} direction={updSortBy === 'id' ? updSortDir : 'asc'} onClick={() => toggleUpdSort('id')}>
+                      Request ID
+                    </TableSortLabel>
+                  </TableCell>
+                  <TableCell>
+                    <TableSortLabel active={updSortBy === 'plaque_id'} direction={updSortBy === 'plaque_id' ? updSortDir : 'asc'} onClick={() => toggleUpdSort('plaque_id')}>
+                      Plaque ID
+                    </TableSortLabel>
+                  </TableCell>
+                  <TableCell>
+                    <TableSortLabel active={updSortBy === 'update_kind'} direction={updSortBy === 'update_kind' ? updSortDir : 'asc'} onClick={() => toggleUpdSort('update_kind')}>
+                      Kind
+                    </TableSortLabel>
+                  </TableCell>
                   <TableCell>Requested Changes</TableCell>
-                  <TableCell>Payment</TableCell>
-                  <TableCell>Approval</TableCell>
+                  <TableCell>
+                    <TableSortLabel active={updSortBy === 'payment_status'} direction={updSortBy === 'payment_status' ? updSortDir : 'asc'} onClick={() => toggleUpdSort('payment_status')}>
+                      Payment
+                    </TableSortLabel>
+                  </TableCell>
+                  <TableCell>
+                    <TableSortLabel active={updSortBy === 'approval_status'} direction={updSortBy === 'approval_status' ? updSortDir : 'asc'} onClick={() => toggleUpdSort('approval_status')}>
+                      Approval
+                    </TableSortLabel>
+                  </TableCell>
                   <TableCell>Actions</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {updateRequests.map((u) => (
+                {pagedUpd.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                      No matching update requests.
+                    </TableCell>
+                  </TableRow>
+                ) : pagedUpd.map((u) => (
                   <TableRow key={u.id}>
                     <TableCell>{u.id}</TableCell>
                     <TableCell>{u.plaque_id}</TableCell>
@@ -513,8 +917,19 @@ export default function MyPlaques() {
                 ))}
               </TableBody>
             </Table>
+            </Box>
+            <TablePagination
+              component="div"
+              count={sortedUpd.length}
+              page={updPage}
+              onPageChange={(_, p) => setUpdPage(p)}
+              rowsPerPage={updRowsPerPage}
+              onRowsPerPageChange={(e) => { setUpdRowsPerPage(parseInt(e.target.value, 10)); setUpdPage(0); }}
+              rowsPerPageOptions={[10, 25, 50, 100]}
+            />
           </Box>
-        )}
+          );
+        })()}
       </Paper>
 
       <Dialog open={Boolean(updateTarget)} onClose={() => setUpdateTarget(null)} maxWidth="sm" fullWidth>
