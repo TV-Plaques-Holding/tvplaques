@@ -75,6 +75,13 @@ export async function editPlaque(id, patch, devEmail = '') {
   return res.data.plaque;
 }
 
+export async function bulkUpdatePlaques(payload, devEmail = '') {
+  const res = await axios.post(`${API_BASE}/admin/plaques/bulk`, payload, {
+    headers: buildAdminHeaders(devEmail),
+  });
+  return res.data;
+}
+
 export async function fetchTvConfigs(devEmail = '') {
   const res = await axios.get(`${API_BASE}/admin/tv-configs`, { headers: buildAdminHeaders(devEmail) });
   return res.data.configs;

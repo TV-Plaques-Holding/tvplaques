@@ -16,6 +16,7 @@ import {
   InputLabel,
   MenuItem,
   Paper,
+  Popover,
   Select,
   Stack,
   Tab,
@@ -23,14 +24,21 @@ import {
   TableBody,
   TableCell,
   TableHead,
+  TablePagination,
   TableRow,
   Tabs,
   TextField,
   Typography,
 } from '@mui/material';
+import FilterListIcon from '@mui/icons-material/FilterList';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
+import CloseIcon from '@mui/icons-material/Close';
 import { PlaqueSelector } from '../SVGPlaqueCard';
 import {
   approvePlaque,
+  bulkUpdatePlaques,
   deleteScheduleRule,
   editPlaque,
   fetchAdminPlaques,
@@ -76,7 +84,35 @@ export default function AdminConsole() {
     repeat_kind: 'none',
   });
   const [editingPlaque, setEditingPlaque] = useState(null);
+  const [markPaidTarget, setMarkPaidTarget] = useState(null); // { mode: 'single', plaque } | { mode: 'bulk', ids }
+  const [paymentSource, setPaymentSource] = useState('');
+  const [paymentRef, setPaymentRef] = useState('');
+  const [confirmAction, setConfirmAction] = useState(null); // { kind: 'mark_unpaid'|'unapprove', mode: 'single'|'bulk', plaque?, ids? }
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+
+  // Scale-friendly filtering, field search, pagination & bulk selection
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
+  const [searchField, setSearchField] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLogic, setSearchLogic] = useState('OR'); // 'AND' | 'OR'
+  const [filterApproval, setFilterApproval] = useState(['pending']); // Default to Pending review mode
+  const [filterPayment, setFilterPayment] = useState([]); // multi-select OR
+  const [filterType, setFilterType] = useState([]); // multi-select OR
+  const [filterLocation, setFilterLocation] = useState([]); // multi-select OR
+  const [filterVisibility, setFilterVisibility] = useState([]); // multi-select OR
+  const [filterId, setFilterId] = useState('');
+  const [filterIdLogic, setFilterIdLogic] = useState('OR');
+  const [filterBene, setFilterBene] = useState('');
+  const [filterBeneLogic, setFilterBeneLogic] = useState('AND');
+  const [filterDates, setFilterDates] = useState({ kind: 'all', from: '', to: '' });
+  const [filterCreated, setFilterCreated] = useState({ from: '', to: '' });
+  const [filterPopover, setFilterPopover] = useState({ anchorEl: null, column: null });
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [sortBy, setSortBy] = useState('id');
+  const [sortDir, setSortDir] = useState('desc');
 
   const loadData = async () => {
     setError('');
@@ -178,13 +214,42 @@ export default function AdminConsole() {
     }
   };
 
-  const handleMarkPaid = async (p, method = 'zelle') => {
+  const openMarkPaidSingle = (p) => {
+    setPaymentSource('');
+    setPaymentRef('');
+    setMarkPaidTarget({ mode: 'single', plaque: p });
+  };
+
+  const openMarkPaidBulk = () => {
+    setPaymentSource('');
+    setPaymentRef('');
+    setMarkPaidTarget({ mode: 'bulk', ids: [...selectedIds] });
+  };
+
+  const handleConfirmMarkPaid = async () => {
+    if (!markPaidTarget) return;
+    const method = paymentSource || null;
+    const ref = paymentRef.trim() || null;
     try {
-      await updatePlaquePayment(p.id, { payment_status: 'paid', payment_method: method }, devEmail);
-      await loadData();
+      if (markPaidTarget.mode === 'single') {
+        await updatePlaquePayment(
+          markPaidTarget.plaque.id,
+          { payment_status: 'paid', payment_method: method, payment_reference: ref },
+          devEmail
+        );
+        setMarkPaidTarget(null);
+        await loadData();
+      } else {
+        setMarkPaidTarget(null);
+        await handleBulkAction('mark_paid', { payment_method: method });
+      }
     } catch (err) {
       setError(err.response?.data?.error || err.message);
     }
+  };
+
+  const handleMarkUnpaid = (p) => {
+    setConfirmAction({ kind: 'mark_unpaid', mode: 'single', plaque: p });
   };
 
   const handleToggleVisibility = async (p) => {
@@ -205,10 +270,25 @@ export default function AdminConsole() {
     }
   };
 
-  const handleUnapprove = async (p) => {
+  const handleUnapprove = (p) => {
+    setConfirmAction({ kind: 'unapprove', mode: 'single', plaque: p });
+  };
+
+  const handleExecuteConfirmAction = async () => {
+    if (!confirmAction) return;
+    const current = confirmAction;
+    setConfirmAction(null);
     try {
-      await unapprovePlaque(p.id, devEmail);
-      await loadData();
+      if (current.mode === 'single') {
+        if (current.kind === 'mark_unpaid') {
+          await updatePlaquePayment(current.plaque.id, { payment_status: 'unpaid', payment_method: null, payment_reference: null }, devEmail);
+        } else if (current.kind === 'unapprove') {
+          await unapprovePlaque(current.plaque.id, devEmail);
+        }
+        await loadData();
+      } else {
+        await handleBulkAction(current.kind);
+      }
     } catch (err) {
       setError(err.response?.data?.error || err.message);
     }
@@ -257,9 +337,207 @@ export default function AdminConsole() {
     }
   };
 
+  const matchesTextTerms = (text, rawQuery, logic) => {
+    const terms = String(rawQuery || '')
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    if (terms.length === 0) return true;
+    const hay = String(text || '').toLowerCase();
+    return logic === 'AND' ? terms.every((t) => hay.includes(t)) : terms.some((t) => hay.includes(t));
+  };
+
+  const toggleMulti = (setter, value) => {
+    setter((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
+    setPage(0);
+  };
+
+  const filteredPlaques = plaques.filter((p) => {
+    if (filterApproval.length > 0 && !filterApproval.includes(p.approval_status)) return false;
+    if (filterPayment.length > 0 && !filterPayment.includes(p.payment_status)) return false;
+    if (filterType.length > 0 && !filterType.includes(p.type_key)) return false;
+    if (filterLocation.length > 0 && !filterLocation.some((loc) => (p.locations || []).includes(loc))) return false;
+    if (filterVisibility.length > 0) {
+      const visVal = p.is_public ? 'public' : 'hidden';
+      if (!filterVisibility.includes(visVal)) return false;
+    }
+    if (!matchesTextTerms(p.id, filterId, filterIdLogic)) return false;
+    if (!matchesTextTerms(`${p.beneficiary} ${p.sponsor} ${p.requester_email}`, filterBene, filterBeneLogic)) return false;
+
+    if (filterDates.kind === 'permanent' && p.end_date) return false;
+    if (filterDates.kind === 'temporary' && !p.end_date) return false;
+    if (filterDates.from && p.end_date && p.end_date < filterDates.from) return false;
+    if (filterDates.to && p.start_date && p.start_date > filterDates.to) return false;
+
+    const createdDate = p.created_at ? String(p.created_at).slice(0, 10) : '';
+    if (filterCreated.from && (!createdDate || createdDate < filterCreated.from)) return false;
+    if (filterCreated.to && (!createdDate || createdDate > filterCreated.to)) return false;
+
+    if (searchQuery.trim()) {
+      const targetText =
+        searchField === 'beneficiary'
+          ? p.beneficiary
+          : searchField === 'sponsor'
+            ? p.sponsor
+            : searchField === 'requester_email'
+              ? p.requester_email
+              : searchField === 'id'
+                ? p.id
+                : `${p.id} ${p.beneficiary} ${p.sponsor} ${p.requester_email}`;
+      if (!matchesTextTerms(targetText, searchQuery, searchLogic)) return false;
+    }
+    return true;
+  });
+
+  const handleSort = (column) => {
+    if (sortBy === column) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(column);
+      setSortDir('asc');
+    }
+    setPage(0);
+  };
+
+  const sortedPlaques = [...filteredPlaques].sort((a, b) => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const getVal = (p) => {
+      if (sortBy === 'id') return String(p.id || '');
+      if (sortBy === 'created_at') return String(p.created_at || '');
+      if (sortBy === 'beneficiary') return String(p.beneficiary || '').toLowerCase();
+      if (sortBy === 'dates') return String(p.start_date || '');
+      if (sortBy === 'status') return String(p.approval_status || '');
+      if (sortBy === 'payment') return String(p.payment_status || '');
+      if (sortBy === 'type') return String(p.type_key || '');
+      if (sortBy === 'locations') return (p.locations || []).join(',');
+      return String(p.id || '');
+    };
+    return getVal(a).localeCompare(getVal(b)) * dir;
+  });
+
+  const pagedPlaques = sortedPlaques.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
+  const selectedSet = new Set(selectedIds);
+  const allOnPageSelected = pagedPlaques.length > 0 && pagedPlaques.every((p) => selectedSet.has(p.id));
+
+  const toggleSelectOne = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectPage = (checked) => {
+    if (checked) {
+      const merged = new Set([...selectedIds, ...pagedPlaques.map((p) => p.id)]);
+      setSelectedIds(Array.from(merged));
+    } else {
+      const pageIds = new Set(pagedPlaques.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.has(id)));
+    }
+  };
+
+  const handleBulkAction = async (action, extraPayload = {}) => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    setError('');
+    setStatusMessage('');
+    let totalUpdated = 0;
+    let totalSkipped = 0;
+    try {
+      // Chunk into batches of 15 to stay well within Cloudflare Worker's 50 D1 subrequests/invocation limit
+      for (let i = 0; i < selectedIds.length; i += 15) {
+        const chunk = selectedIds.slice(i, i + 15);
+        const res = await bulkUpdatePlaques({ ids: chunk, action, ...extraPayload }, devEmail);
+        totalUpdated += res.updated || 0;
+        totalSkipped += res.skipped || 0;
+      }
+      setStatusMessage(`Bulk ${action}: ${totalUpdated} updated${totalSkipped ? `, ${totalSkipped} skipped` : ''}.`);
+      setSelectedIds([]);
+      await loadData();
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Bulk action failed.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const resetAllFilters = () => {
+    setSearchField('all');
+    setSearchQuery('');
+    setSearchLogic('OR');
+    setFilterApproval([]);
+    setFilterPayment([]);
+    setFilterType([]);
+    setFilterLocation([]);
+    setFilterVisibility([]);
+    setFilterId('');
+    setFilterIdLogic('OR');
+    setFilterBene('');
+    setFilterBeneLogic('AND');
+    setFilterDates({ kind: 'all', from: '', to: '' });
+    setFilterCreated({ from: '', to: '' });
+    setSelectedIds([]);
+    setPage(0);
+  };
+
+  const renderColumnHeader = (column, label, filterText, onClearFilter) => {
+    const isSorted = sortBy === column;
+    return (
+      <TableCell sx={{ verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+        <Stack direction="row" alignItems="center" spacing={0.25}>
+          <Box
+            component="span"
+            onClick={(e) => setFilterPopover({ anchorEl: e.currentTarget, column })}
+            sx={{
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.4,
+              fontWeight: 600,
+              color: filterText ? '#1565c0' : 'inherit',
+              '&:hover': { textDecoration: 'underline', color: '#1565c0' },
+            }}
+            title={`Click to filter ${label}`}
+          >
+            {label}
+            <FilterListIcon sx={{ fontSize: 14, opacity: filterText ? 1 : 0.45 }} />
+          </Box>
+          <Box
+            component="span"
+            onClick={() => handleSort(column)}
+            sx={{
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              ml: 0.25,
+              color: isSorted ? '#1565c0' : 'text.secondary',
+              '&:hover': { color: '#1565c0' },
+            }}
+            title={`Sort by ${label}`}
+          >
+            {isSorted ? (
+              sortDir === 'asc' ? <ArrowUpwardIcon sx={{ fontSize: 15 }} /> : <ArrowDownwardIcon sx={{ fontSize: 15 }} />
+            ) : (
+              <UnfoldMoreIcon sx={{ fontSize: 15, opacity: 0.55 }} />
+            )}
+          </Box>
+        </Stack>
+        {filterText && (
+          <Stack direction="row" alignItems="center" spacing={0.25} sx={{ mt: 0.25 }}>
+            <Typography variant="caption" sx={{ color: '#2e7d32', fontWeight: 600, fontSize: '11px', lineHeight: 1.2 }}>
+              {filterText}
+            </Typography>
+            <CloseIcon
+              onClick={onClearFilter}
+              sx={{ fontSize: 13, color: '#2e7d32', cursor: 'pointer', '&:hover': { color: '#d32f2f' } }}
+              titleAccess="Clear filter"
+            />
+          </Stack>
+        )}
+      </TableCell>
+    );
+  };
+
   return (
-    <Container maxWidth="xl" sx={{ py: 4 }}>
-      <Paper sx={{ p: 3 }}>
+    <Container maxWidth={false} sx={{ py: 3, px: { xs: 1.5, md: 3 } }}>
+      <Paper sx={{ p: { xs: 2, md: 3 } }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
           <Typography variant="h4">Sangha Approval & Admin Console (v2)</Typography>
           <Stack direction="row" spacing={1} alignItems="center">
@@ -298,44 +576,261 @@ export default function AdminConsole() {
         </Stack>
 
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        {statusMessage && <Alert severity="success" sx={{ mb: 2 }}>{statusMessage}</Alert>}
 
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-          <Tab label={`Plaques (${plaques.length})`} />
+          <Tab label={`Plaques (${filteredPlaques.length} / ${plaques.length})`} />
           <Tab label={`TV Display Configs (${tvConfigs.length})`} />
           <Tab label={`Display ON/OFF Schedule (${scheduleRules.length})`} />
         </Tabs>
 
         {tab === 0 && (
-          <Box sx={{ overflowX: 'auto' }}>
-            <Table size="small">
+          <Box>
+            {(() => {
+              const pendingCount = plaques.filter((p) => p.approval_status === 'pending').length;
+              const approvedCount = plaques.filter((p) => p.approval_status === 'approved').length;
+              const rejectedCount = plaques.filter((p) => p.approval_status === 'rejected').length;
+              const activeQuickView =
+                filterApproval.length === 1 ? filterApproval[0] : filterApproval.length === 0 ? 'all' : 'custom';
+              const quickViews = [
+                { key: 'pending', label: `Pending (${pendingCount})`, next: ['pending'] },
+                { key: 'approved', label: `Approved (${approvedCount})`, next: ['approved'] },
+                { key: 'rejected', label: `Rejected (${rejectedCount})`, next: ['rejected'] },
+                { key: 'all', label: `All (${plaques.length})`, next: [] },
+              ];
+              return (
+                <Stack direction="row" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" alignItems="center">
+                  {quickViews.map((qv) => (
+                    <Button
+                      key={qv.key}
+                      size="small"
+                      variant={activeQuickView === qv.key ? 'contained' : 'outlined'}
+                      color={qv.key === 'pending' ? 'warning' : qv.key === 'approved' ? 'success' : qv.key === 'rejected' ? 'error' : 'primary'}
+                      onClick={() => {
+                        setFilterApproval(qv.next);
+                        setSelectedIds([]);
+                        setPage(0);
+                      }}
+                    >
+                      {qv.label}
+                    </Button>
+                  ))}
+                </Stack>
+              );
+            })()}
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(4, minmax(130px, 1fr))', lg: '135px minmax(170px, 1.4fr) 82px 115px 115px 110px 110px 110px 76px' },
+                gap: 1.5,
+                mb: 2,
+                alignItems: 'center',
+              }}
+            >
+              <FormControl size="small" fullWidth>
+                <InputLabel>Search Field</InputLabel>
+                <Select label="Search Field" value={searchField} onChange={(e) => { setSearchField(e.target.value); setPage(0); }}>
+                  <MenuItem value="all">All Fields</MenuItem>
+                  <MenuItem value="beneficiary">Beneficiary</MenuItem>
+                  <MenuItem value="sponsor">Sponsor</MenuItem>
+                  <MenuItem value="requester_email">Requester Email</MenuItem>
+                  <MenuItem value="id">Plaque ID</MenuItem>
+                </Select>
+              </FormControl>
+              <TextField
+                size="small"
+                fullWidth
+                label="Search (comma-separated)"
+                placeholder="e.g. Ray, Lin"
+                value={searchQuery}
+                onChange={(e) => { setSearchQuery(e.target.value); setPage(0); }}
+              />
+              <FormControl size="small" fullWidth>
+                <InputLabel>Match</InputLabel>
+                <Select label="Match" value={searchLogic} onChange={(e) => { setSearchLogic(e.target.value); setPage(0); }}>
+                  <MenuItem value="OR">OR</MenuItem>
+                  <MenuItem value="AND">AND</MenuItem>
+                </Select>
+              </FormControl>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Status</InputLabel>
+                <Select
+                  multiple
+                  label="Status"
+                  value={filterApproval}
+                  renderValue={(sel) => sel.join(' OR ')}
+                  onChange={(e) => { setFilterApproval(e.target.value); setPage(0); }}
+                >
+                  {['pending', 'approved', 'rejected'].map((v) => (
+                    <MenuItem key={v} value={v}>
+                      <Checkbox size="small" checked={filterApproval.includes(v)} />
+                      {v}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Payment</InputLabel>
+                <Select
+                  multiple
+                  label="Payment"
+                  value={filterPayment}
+                  renderValue={(sel) => sel.join(' OR ')}
+                  onChange={(e) => { setFilterPayment(e.target.value); setPage(0); }}
+                >
+                  {['unpaid', 'paid', 'not_required', 'waived'].map((v) => (
+                    <MenuItem key={v} value={v}>
+                      <Checkbox size="small" checked={filterPayment.includes(v)} />
+                      {v}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Type</InputLabel>
+                <Select
+                  multiple
+                  label="Type"
+                  value={filterType}
+                  renderValue={(sel) => sel.join(' OR ')}
+                  onChange={(e) => { setFilterType(e.target.value); setPage(0); }}
+                >
+                  {['mmb', 'rebirth', 'ayw', 'wmmb', 'wrebirth', '49day', 'pre49'].map((t) => (
+                    <MenuItem key={t} value={t}>
+                      <Checkbox size="small" checked={filterType.includes(t)} />
+                      {t}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Temple</InputLabel>
+                <Select
+                  multiple
+                  label="Temple"
+                  value={filterLocation}
+                  renderValue={(sel) => sel.join(' OR ')}
+                  onChange={(e) => { setFilterLocation(e.target.value); setPage(0); }}
+                >
+                  {['DTT', 'GF', 'WMT'].map((loc) => (
+                    <MenuItem key={loc} value={loc}>
+                      <Checkbox size="small" checked={filterLocation.includes(loc)} />
+                      {loc}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Visibility</InputLabel>
+                <Select
+                  multiple
+                  label="Visibility"
+                  value={filterVisibility}
+                  renderValue={(sel) => sel.join(' OR ')}
+                  onChange={(e) => { setFilterVisibility(e.target.value); setPage(0); }}
+                >
+                  {['public', 'hidden'].map((v) => (
+                    <MenuItem key={v} value={v}>
+                      <Checkbox size="small" checked={filterVisibility.includes(v)} />
+                      {v}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <Button
+                size="small"
+                variant="outlined"
+                fullWidth
+                sx={{ height: 40 }}
+                onClick={resetAllFilters}
+              >
+                Reset
+              </Button>
+            </Box>
+
+            {selectedIds.length > 0 && (
+              <Paper variant="outlined" sx={{ p: 1.5, mb: 2, bgcolor: '#f5f7fa' }}>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                  <Typography variant="body2"><strong>{selectedIds.length}</strong> selected</Typography>
+                  {selectedIds.length < filteredPlaques.length && (
+                    <Button size="small" onClick={() => setSelectedIds(filteredPlaques.map((p) => p.id))}>
+                      Select all {filteredPlaques.length} filtered results
+                    </Button>
+                  )}
+                  <Button size="small" variant="contained" disabled={bulkBusy} onClick={() => handleBulkAction('approve')}>Approve</Button>
+                  <Button size="small" variant="outlined" color="warning" disabled={bulkBusy} onClick={() => setConfirmAction({ kind: 'unapprove', mode: 'bulk', ids: [...selectedIds] })}>Unapprove</Button>
+                  <Button size="small" variant="outlined" color="error" disabled={bulkBusy} onClick={() => handleBulkAction('reject')}>Reject</Button>
+                  <Button size="small" variant="outlined" disabled={bulkBusy} onClick={openMarkPaidBulk}>Mark Paid</Button>
+                  <Button size="small" variant="outlined" color="warning" disabled={bulkBusy} onClick={() => setConfirmAction({ kind: 'mark_unpaid', mode: 'bulk', ids: [...selectedIds] })}>Mark Unpaid</Button>
+                  <Button size="small" variant="outlined" disabled={bulkBusy} onClick={() => handleBulkAction('hide')}>Hide</Button>
+                  <Button size="small" variant="outlined" disabled={bulkBusy} onClick={() => handleBulkAction('unhide')}>Unhide</Button>
+                  <Button size="small" onClick={() => setSelectedIds([])}>Clear</Button>
+                </Stack>
+              </Paper>
+            )}
+
+            <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small" sx={{ '& td, & th': { px: 1, py: 0.75 } }}>
               <TableHead>
                 <TableRow>
-                  <TableCell>ID</TableCell>
-                  <TableCell>Type</TableCell>
-                  <TableCell>Beneficiary / Sponsor</TableCell>
-                  <TableCell>Dates</TableCell>
-                  <TableCell>Payment</TableCell>
-                  <TableCell>Status / Quota</TableCell>
-                  <TableCell>Actions</TableCell>
+                  <TableCell padding="checkbox" sx={{ verticalAlign: 'top' }}>
+                    <Checkbox
+                      checked={allOnPageSelected}
+                      onChange={(e) => toggleSelectPage(e.target.checked)}
+                    />
+                  </TableCell>
+                  {renderColumnHeader('id', 'ID', filterId.trim() ? `${filterIdLogic}: ${filterId.trim()}` : '', () => { setFilterId(''); setPage(0); })}
+                  {renderColumnHeader('beneficiary', 'Beneficiary / Sponsor', filterBene.trim() ? `${filterBeneLogic}: ${filterBene.trim()}` : '', () => { setFilterBene(''); setPage(0); })}
+                  {renderColumnHeader(
+                    'dates',
+                    'Dates',
+                    [
+                      filterDates.kind !== 'all' ? filterDates.kind : '',
+                      filterDates.from || filterDates.to ? `${filterDates.from || '*'}..${filterDates.to || '*'}` : '',
+                    ].filter(Boolean).join(' '),
+                    () => { setFilterDates({ kind: 'all', from: '', to: '' }); setPage(0); }
+                  )}
+                  {renderColumnHeader(
+                    'created_at',
+                    'Requested On',
+                    filterCreated.from || filterCreated.to ? `${filterCreated.from || '*'}..${filterCreated.to || '*'}` : '',
+                    () => { setFilterCreated({ from: '', to: '' }); setPage(0); }
+                  )}
+                  {renderColumnHeader(
+                    'status',
+                    'Status',
+                    [filterApproval.join(' OR '), filterVisibility.join(' OR ')].filter(Boolean).join(' & '),
+                    () => { setFilterApproval([]); setFilterVisibility([]); setPage(0); }
+                  )}
+                  {renderColumnHeader('payment', 'Payment', filterPayment.join(' OR '), () => { setFilterPayment([]); setPage(0); })}
+                  {renderColumnHeader('type', 'Type', filterType.join(' OR '), () => { setFilterType([]); setPage(0); })}
+                  {renderColumnHeader('locations', 'Temple', filterLocation.join(' OR '), () => { setFilterLocation([]); setPage(0); })}
+                  <TableCell sx={{ verticalAlign: 'top', fontWeight: 600 }}>Actions</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {plaques.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell>{p.id}</TableCell>
-                    <TableCell>{p.type_key}</TableCell>
-                    <TableCell>
+                {pagedPlaques.map((p) => (
+                  <TableRow key={p.id} selected={selectedSet.has(p.id)}>
+                    <TableCell padding="checkbox">
+                      <Checkbox
+                        checked={selectedSet.has(p.id)}
+                        onChange={() => toggleSelectOne(p.id)}
+                      />
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.id}</TableCell>
+                    <TableCell sx={{ minWidth: 165 }}>
                       <div><strong>{p.beneficiary}</strong></div>
                       <div>{p.sponsor}</div>
                       <Typography variant="caption" color="text.secondary">{p.requester_email}</Typography>
                     </TableCell>
-                    <TableCell>{p.start_date} → {p.end_date || 'Permanent'}</TableCell>
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        label={`${p.payment_status}${p.payment_method ? ` (${p.payment_method})` : ''}`}
-                        color={p.payment_status === 'paid' || p.payment_status === 'not_required' ? 'success' : 'warning'}
-                      />
+                    <TableCell sx={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                      <div>{p.start_date} →</div>
+                      <div>{p.end_date || 'Permanent'}</div>
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {p.created_at ? String(p.created_at).slice(0, 16).replace('T', ' ') : '—'}
+                      </Typography>
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -351,38 +846,76 @@ export default function AdminConsole() {
                       </Stack>
                     </TableCell>
                     <TableCell>
-                      <Stack direction="row" spacing={1}>
-                        {p.payment_status === 'unpaid' && (
-                          <Button size="small" variant="outlined" onClick={() => handleMarkPaid(p, 'zelle')}>
+                      <Chip
+                        size="small"
+                        label={`${p.payment_status}${p.payment_method ? ` (${p.payment_method})` : ''}`}
+                        color={p.payment_status === 'paid' || p.payment_status === 'not_required' ? 'success' : 'warning'}
+                      />
+                    </TableCell>
+                    <TableCell>{p.type_key}</TableCell>
+                    <TableCell>{(p.locations || []).join(', ')}</TableCell>
+                    <TableCell sx={{ minWidth: 400 }}>
+                      <Box
+                        sx={{
+                          display: 'grid',
+                          gridTemplateColumns: '94px 104px 62px 52px 66px',
+                          gap: 0.5,
+                          alignItems: 'center',
+                          '& .MuiButton-root': { fontSize: '0.72rem', minWidth: 0, px: 0.5, whiteSpace: 'nowrap' },
+                        }}
+                      >
+                        {p.payment_status === 'unpaid' ? (
+                          <Button size="small" variant="outlined" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} onClick={() => openMarkPaidSingle(p)}>
                             Mark Paid
                           </Button>
-                        )}
-                        {p.approval_status !== 'approved' ? (
-                          <Button size="small" variant="contained" color={p.over_volunteer_limit ? 'warning' : 'primary'} onClick={() => handleApprove(p)}>
-                            {p.over_volunteer_limit ? 'Override & Approve' : 'Approve'}
+                        ) : p.payment_status === 'paid' ? (
+                          <Button size="small" variant="outlined" color="warning" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} onClick={() => handleMarkUnpaid(p)}>
+                            Mark Unpaid
                           </Button>
                         ) : (
-                          <Button size="small" variant="outlined" color="warning" onClick={() => handleUnapprove(p)}>
+                          <Box />
+                        )}
+                        {p.approval_status !== 'approved' ? (
+                          <Button size="small" variant="contained" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} color={p.over_volunteer_limit ? 'warning' : 'primary'} onClick={() => handleApprove(p)}>
+                            {p.over_volunteer_limit ? 'Override' : 'Approve'}
+                          </Button>
+                        ) : (
+                          <Button size="small" variant="outlined" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} color="warning" onClick={() => handleUnapprove(p)}>
                             Unapprove
                           </Button>
                         )}
-                        {p.approval_status === 'pending' && (
-                          <Button size="small" color="error" onClick={() => handleReject(p)}>
+                        {p.approval_status === 'pending' ? (
+                          <Button size="small" variant="outlined" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} color="error" onClick={() => handleReject(p)}>
                             Reject
                           </Button>
+                        ) : (
+                          <Box />
                         )}
-                        <Button size="small" onClick={() => openEditDialog(p)}>
+                        <Button size="small" variant="outlined" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} onClick={() => openEditDialog(p)}>
                           Edit
                         </Button>
-                        <Button size="small" onClick={() => handleToggleVisibility(p)}>
+                        <Button size="small" variant="outlined" fullWidth sx={{ px: 0.5, whiteSpace: 'nowrap' }} onClick={() => handleToggleVisibility(p)}>
                           {p.is_public ? 'Hide' : 'Unhide'}
                         </Button>
-                      </Stack>
+                      </Box>
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
+            </Box>
+            <TablePagination
+              component="div"
+              count={filteredPlaques.length}
+              page={page}
+              onPageChange={(_, newPage) => setPage(newPage)}
+              rowsPerPage={rowsPerPage}
+              onRowsPerPageChange={(e) => {
+                setRowsPerPage(parseInt(e.target.value, 10));
+                setPage(0);
+              }}
+              rowsPerPageOptions={[25, 50, 100, 250]}
+            />
           </Box>
         )}
 
@@ -752,6 +1285,224 @@ export default function AdminConsole() {
           <Button variant="contained" onClick={handleSaveEdit}>Save Changes</Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={Boolean(markPaidTarget)} onClose={() => setMarkPaidTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {markPaidTarget?.mode === 'bulk'
+            ? `Mark ${markPaidTarget.ids.length} Plaques Paid`
+            : `Mark Plaque ${markPaidTarget?.plaque?.id} Paid`}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <FormControl fullWidth size="small">
+              <InputLabel>Payment Source (Optional)</InputLabel>
+              <Select
+                label="Payment Source (Optional)"
+                value={paymentSource}
+                onChange={(e) => setPaymentSource(e.target.value)}
+              >
+                <MenuItem value="">Unspecified / Leave Blank</MenuItem>
+                <MenuItem value="zelle">Zelle</MenuItem>
+                <MenuItem value="check">Check</MenuItem>
+                <MenuItem value="cash">Cash</MenuItem>
+                <MenuItem value="stripe">Stripe</MenuItem>
+                <MenuItem value="paypal">PayPal</MenuItem>
+              </Select>
+            </FormControl>
+            {markPaidTarget?.mode === 'single' && (
+              <TextField
+                size="small"
+                fullWidth
+                label="Reference / Check # (Optional)"
+                value={paymentRef}
+                onChange={(e) => setPaymentRef(e.target.value)}
+              />
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setMarkPaidTarget(null)}>Cancel</Button>
+          <Button variant="contained" onClick={handleConfirmMarkPaid}>Confirm Mark Paid</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(confirmAction)} onClose={() => setConfirmAction(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {confirmAction?.kind === 'mark_unpaid' ? 'Confirm Mark Unpaid' : 'Confirm Unapprove'}
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            {confirmAction?.kind === 'mark_unpaid'
+              ? confirmAction?.mode === 'bulk'
+                ? `Are you sure you want to mark ${confirmAction.ids.length} selected plaques as Unpaid?`
+                : `Are you sure you want to mark plaque ${confirmAction?.plaque?.id} as Unpaid?`
+              : confirmAction?.mode === 'bulk'
+                ? `Are you sure you want to unapprove ${confirmAction.ids.length} selected plaques? They will revert to Pending and stop showing on TVs.`
+                : `Are you sure you want to unapprove plaque ${confirmAction?.plaque?.id}? It will revert to Pending and stop showing on TVs.`}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmAction(null)}>Cancel</Button>
+          <Button variant="contained" color="warning" onClick={handleExecuteConfirmAction}>
+            {confirmAction?.kind === 'mark_unpaid' ? 'Confirm Mark Unpaid' : 'Confirm Unapprove'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Popover
+        open={Boolean(filterPopover.anchorEl)}
+        anchorEl={filterPopover.anchorEl}
+        onClose={() => setFilterPopover({ anchorEl: null, column: null })}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+      >
+        <Box sx={{ p: 2, minWidth: 250 }}>
+          {filterPopover.column === 'id' && (
+            <Stack spacing={1.5}>
+              <TextField
+                size="small"
+                autoFocus
+                fullWidth
+                label="Filter ID (comma-separated)"
+                value={filterId}
+                onChange={(e) => { setFilterId(e.target.value); setPage(0); }}
+              />
+              <FormControl size="small" fullWidth>
+                <InputLabel>Match</InputLabel>
+                <Select label="Match" value={filterIdLogic} onChange={(e) => { setFilterIdLogic(e.target.value); setPage(0); }}>
+                  <MenuItem value="OR">OR (any term)</MenuItem>
+                  <MenuItem value="AND">AND (all terms)</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+          )}
+          {filterPopover.column === 'beneficiary' && (
+            <Stack spacing={1.5}>
+              <TextField
+                size="small"
+                autoFocus
+                fullWidth
+                label="Terms (comma-separated)"
+                placeholder="e.g. Ray, Lin"
+                value={filterBene}
+                onChange={(e) => { setFilterBene(e.target.value); setPage(0); }}
+              />
+              <FormControl size="small" fullWidth>
+                <InputLabel>Match</InputLabel>
+                <Select label="Match" value={filterBeneLogic} onChange={(e) => { setFilterBeneLogic(e.target.value); setPage(0); }}>
+                  <MenuItem value="AND">AND (all terms)</MenuItem>
+                  <MenuItem value="OR">OR (any term)</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+          )}
+          {filterPopover.column === 'dates' && (
+            <Stack spacing={1.5}>
+              <TextField
+                size="small"
+                type="date"
+                label="From Date (Optional)"
+                InputLabelProps={{ shrink: true }}
+                value={filterDates.from}
+                onChange={(e) => { setFilterDates({ ...filterDates, from: e.target.value }); setPage(0); }}
+              />
+              <TextField
+                size="small"
+                type="date"
+                label="To Date (Optional)"
+                InputLabelProps={{ shrink: true }}
+                value={filterDates.to}
+                onChange={(e) => { setFilterDates({ ...filterDates, to: e.target.value }); setPage(0); }}
+              />
+              <FormControl size="small" fullWidth>
+                <InputLabel>Duration</InputLabel>
+                <Select label="Duration" value={filterDates.kind} onChange={(e) => { setFilterDates({ ...filterDates, kind: e.target.value }); setPage(0); }}>
+                  <MenuItem value="all">All</MenuItem>
+                  <MenuItem value="permanent">Permanent</MenuItem>
+                  <MenuItem value="temporary">Temporary</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+          )}
+          {filterPopover.column === 'created_at' && (
+            <Stack spacing={1.5}>
+              <TextField
+                size="small"
+                type="date"
+                label="Requested From (Optional)"
+                InputLabelProps={{ shrink: true }}
+                value={filterCreated.from}
+                onChange={(e) => { setFilterCreated({ ...filterCreated, from: e.target.value }); setPage(0); }}
+              />
+              <TextField
+                size="small"
+                type="date"
+                label="Requested To (Optional)"
+                InputLabelProps={{ shrink: true }}
+                value={filterCreated.to}
+                onChange={(e) => { setFilterCreated({ ...filterCreated, to: e.target.value }); setPage(0); }}
+              />
+            </Stack>
+          )}
+          {filterPopover.column === 'status' && (
+            <Stack spacing={1}>
+              <Typography variant="caption" color="text.secondary">Status (OR)</Typography>
+              {['pending', 'approved', 'rejected'].map((v) => (
+                <FormControlLabel
+                  key={v}
+                  control={<Checkbox size="small" checked={filterApproval.includes(v)} onChange={() => toggleMulti(setFilterApproval, v)} />}
+                  label={v}
+                />
+              ))}
+              <Typography variant="caption" color="text.secondary" sx={{ pt: 0.5 }}>Visibility (OR)</Typography>
+              {['public', 'hidden'].map((v) => (
+                <FormControlLabel
+                  key={v}
+                  control={<Checkbox size="small" checked={filterVisibility.includes(v)} onChange={() => toggleMulti(setFilterVisibility, v)} />}
+                  label={v}
+                />
+              ))}
+            </Stack>
+          )}
+          {filterPopover.column === 'payment' && (
+            <Stack spacing={0.5}>
+              <Typography variant="caption" color="text.secondary">Payment (OR)</Typography>
+              {['unpaid', 'paid', 'not_required', 'waived'].map((v) => (
+                <FormControlLabel
+                  key={v}
+                  control={<Checkbox size="small" checked={filterPayment.includes(v)} onChange={() => toggleMulti(setFilterPayment, v)} />}
+                  label={v}
+                />
+              ))}
+            </Stack>
+          )}
+          {filterPopover.column === 'type' && (
+            <Stack spacing={0.5}>
+              <Typography variant="caption" color="text.secondary">Type (OR)</Typography>
+              {['mmb', 'rebirth', 'ayw', 'wmmb', 'wrebirth', '49day', 'pre49'].map((t) => (
+                <FormControlLabel
+                  key={t}
+                  control={<Checkbox size="small" checked={filterType.includes(t)} onChange={() => toggleMulti(setFilterType, t)} />}
+                  label={t}
+                />
+              ))}
+            </Stack>
+          )}
+          {filterPopover.column === 'locations' && (
+            <Stack spacing={0.5}>
+              <Typography variant="caption" color="text.secondary">Temple (OR)</Typography>
+              {['DTT', 'GF', 'WMT'].map((loc) => (
+                <FormControlLabel
+                  key={loc}
+                  control={<Checkbox size="small" checked={filterLocation.includes(loc)} onChange={() => toggleMulti(setFilterLocation, loc)} />}
+                  label={loc}
+                />
+              ))}
+            </Stack>
+          )}
+          <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1.5 }}>
+            <Button size="small" onClick={() => setFilterPopover({ anchorEl: null, column: null })}>Done</Button>
+          </Stack>
+        </Box>
+      </Popover>
     </Container>
   );
 }

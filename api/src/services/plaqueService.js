@@ -382,6 +382,39 @@ export async function editPlaque(repo, plaqueId, actorEmail, patch) {
   return updated;
 }
 
+export async function bulkUpdatePlaques(repo, { ids, action, actorEmail, payment_method = 'zelle', reason = '' }, emailService = null) {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new ServiceError(400, 'ids array is required.');
+  }
+  const results = { updated: 0, skipped: 0, errors: [] };
+  for (const id of ids) {
+    try {
+      if (action === 'approve') {
+        await approvePlaque(repo, id, actorEmail, { overrideVolunteerLimit: false, emailService });
+      } else if (action === 'unapprove') {
+        await unapprovePlaque(repo, id, actorEmail);
+      } else if (action === 'reject') {
+        await rejectPlaque(repo, id, actorEmail, reason);
+      } else if (action === 'mark_paid') {
+        await updatePlaquePayment(repo, id, actorEmail, { payment_status: 'paid', payment_method });
+      } else if (action === 'mark_unpaid') {
+        await updatePlaquePayment(repo, id, actorEmail, { payment_status: 'unpaid', payment_method: null });
+      } else if (action === 'hide') {
+        await setPlaqueVisibility(repo, id, actorEmail, false);
+      } else if (action === 'unhide') {
+        await setPlaqueVisibility(repo, id, actorEmail, true);
+      } else {
+        throw new ServiceError(400, `Unsupported bulk action: ${action}`);
+      }
+      results.updated += 1;
+    } catch (err) {
+      results.skipped += 1;
+      results.errors.push({ id, error: err.message });
+    }
+  }
+  return results;
+}
+
 function toLegacyDate(isoDate) {
   if (!isoDate) return 'Permanent';
   const [yyyy, mm, dd] = isoDate.split('-');

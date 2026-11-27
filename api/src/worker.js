@@ -12,6 +12,7 @@ import {
   updatePlaquePayment,
   setPlaqueVisibility,
   editPlaque,
+  bulkUpdatePlaques,
   getTvFeed,
 } from './services/plaqueService.js';
 import {
@@ -162,6 +163,17 @@ export default {
         const body = await request.json();
         const plaque = await setPlaqueVisibility(repo, visMatch[1], user.email, body.is_public);
         return json(200, { plaque }, env);
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/plaques/bulk') {
+        const user = await requireWorkerApprover(request, repo, env);
+        const body = await request.json();
+        const result = await bulkUpdatePlaques(
+          repo,
+          { ...body, actorEmail: user.email },
+          emailService
+        );
+        return json(200, result, env);
       }
 
       const editMatch = path.match(/^\/api\/admin\/plaques\/([^/]+)$/);

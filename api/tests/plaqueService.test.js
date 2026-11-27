@@ -16,6 +16,7 @@ import {
   updatePlaquePayment,
   setPlaqueVisibility,
   editPlaque,
+  bulkUpdatePlaques,
   getTvFeed,
   ServiceError,
 } from '../src/services/plaqueService.js';
@@ -258,4 +259,30 @@ test('schedule rules auto-prune past non-repeating dates, keep repeating, and de
 
   const conflict = conflicts.find((c) => c.winner_id === 'single-1' && c.loser_id === 'yearly-1');
   assert.ok(conflict, 'Expected conflict showing single-1 overrides yearly-1');
+});
+
+test('bulkUpdatePlaques approves, hides, and marks paid across multiple IDs', async () => {
+  const repo = new InMemoryPlaqueRepository();
+  const r1 = await submitPlaqueRequest(repo, { beneficiary: 'Bulk 1', type_key: 'mmb', duration_kind: 'permanent', start_date: '2026-11-26', locations: ['DTT'], requester_email: 'a@example.com' });
+  const r2 = await submitPlaqueRequest(repo, { beneficiary: 'Bulk 2', type_key: 'mmb', duration_kind: 'permanent', start_date: '2026-11-26', locations: ['DTT'], requester_email: 'b@example.com' });
+
+  const res = await bulkUpdatePlaques(repo, {
+    ids: [r1.plaque.id, r2.plaque.id],
+    action: 'approve',
+    actorEmail: 'admin@bodhilight.org',
+  });
+  assert.equal(res.updated, 2);
+  assert.equal(res.skipped, 0);
+
+  const feed = await getTvFeed(repo, 'dtttv1', '2026-11-26');
+  assert.equal(feed.plaques.length, 2);
+
+  await bulkUpdatePlaques(repo, { ids: [r1.plaque.id], action: 'hide', actorEmail: 'admin@bodhilight.org' });
+  const feedAfterHide = await getTvFeed(repo, 'dtttv1', '2026-11-26');
+  assert.equal(feedAfterHide.plaques.length, 1);
+
+  await bulkUpdatePlaques(repo, { ids: [r1.plaque.id], action: 'mark_paid', actorEmail: 'admin@bodhilight.org' });
+  assert.equal((await repo.getPlaqueById(r1.plaque.id)).payment_status, 'paid');
+  await bulkUpdatePlaques(repo, { ids: [r1.plaque.id], action: 'mark_unpaid', actorEmail: 'admin@bodhilight.org' });
+  assert.equal((await repo.getPlaqueById(r1.plaque.id)).payment_status, 'unpaid');
 });
