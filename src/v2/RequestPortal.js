@@ -407,9 +407,9 @@ export default function RequestPortal({ mode = 'request' }) {
               <Typography variant="subtitle2" sx={{ mb: 1, color: '#ccc' }}>
                 Live TV Plaque Preview
               </Typography>
-              <Box sx={{ position: 'relative', height: 370, overflow: 'hidden', display: 'flex', justifyContent: 'center' }}>
-                <Box sx={{ width: 170 }}>
-                  <PlaqueSelector item={previewItem} isHighlight={true} />
+              <Box sx={{ position: 'relative', height: 370, overflow: 'hidden', display: 'flex', justifyContent: 'center', color: '#000' }}>
+                <Box sx={{ width: 170, color: '#000' }}>
+                  <PlaqueSelector item={previewItem} isHighlight={false} />
                 </Box>
               </Box>
             </Paper>

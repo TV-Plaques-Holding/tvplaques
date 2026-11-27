@@ -1256,10 +1256,10 @@ export default function AdminConsole() {
                   <Typography variant="subtitle2" sx={{ mb: 1, color: '#ccc' }}>
                     Live Plaque Preview
                   </Typography>
-                  <Box sx={{ position: 'relative', height: 360, overflow: 'hidden', display: 'flex', justifyContent: 'center' }}>
-                    <Box sx={{ width: 170 }}>
+                  <Box sx={{ position: 'relative', height: 360, overflow: 'hidden', display: 'flex', justifyContent: 'center', color: '#000' }}>
+                    <Box sx={{ width: 170, color: '#000' }}>
                       <PlaqueSelector
-                        isHighlight={true}
+                        isHighlight={false}
                         item={{
                           id: editingPlaque.id,
                           beneficiary: editingPlaque.beneficiary.trim() || 'Beneficiary Name',
