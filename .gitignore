@@ -9,6 +9,9 @@ src/plaques.json
 
 # dependencies
 /node_modules
+api/node_modules
+api/.wrangler
+.dev.vars
 /.pnp
 .pnp.js
 
