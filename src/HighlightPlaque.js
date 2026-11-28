@@ -1,55 +1,99 @@
-
-import React, { useEffect, useRef } from 'react';
-import { useDispatch } from 'react-redux'
-import { useSelector } from 'react-redux'
-import Card from '@mui/material/Card';
-import CardMedia from '@mui/material/CardMedia';
+import React, { useRef } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import Dialog from '@mui/material/Dialog';
-import DialogContent from '@mui/material/DialogContent';
-import CloseIcon from '@mui/icons-material/Close';
-import DialogActions from '@mui/material/DialogActions';
 import DialogTitle from '@mui/material/DialogTitle';
-import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
-import SVGPlaqueCardDetail from "./SVGPlaqueCardDetail";
-import { Row, Col } from 'react-bootstrap';
-import { PlaqueSelector, CARD_MARGIN, MmbPlaque } from './SVGPlaqueCard';
-import Paper from '@mui/material/Paper';
-import Stack from '@mui/material/Stack';
+import CloseIcon from '@mui/icons-material/Close';
+import Modal from 'react-bootstrap/Modal';
+import SVGPlaqueCardDetail from './SVGPlaqueCardDetail';
+import { PlaqueSelector, W_CARD_HEIGHT, W_CARD_WIDTH, CARD_WIDTH, CARD_HEIGHT } from './SVGPlaqueCard';
 
 function HighlightPlaque() {
   const dispatch = useDispatch();
-  const rowHeight = useSelector((state) => state.highlightPlaqueHeight);
+  const modalRef = useRef(null);
+  const highlightPlaqueHeight = useSelector((state) => state.highlightPlaqueHeight);
   const highlightPlaque = useSelector((state) => state.highlightPlaque);
-  
+
   if (highlightPlaque == null) {
     return <></>;
   }
 
   const handleClose = () => dispatch({ type: "closeHighlightPopup" });
 
-  const dialogTitle=<DialogTitle sx={{ m: 3, p: 0, }}>
-  <IconButton color="primary" aria-label="close" onClick={handleClose}
-    sx={{
-      position: 'absolute',
-      right: 8,
-      top: 8,
-    }}>
-    <CloseIcon />
-  </IconButton>
-</DialogTitle>;
+  if (
+    ["rebirth", "wrebirth", "49days"].includes(highlightPlaque.type) &&
+    Array.isArray(highlightPlaque.mediaFiles) &&
+    highlightPlaque.mediaFiles.length > 0
+  ) {
+    const dialogTitle = (
+      <DialogTitle sx={{ m: 3, p: 0 }}>
+        <IconButton
+          color="primary"
+          aria-label="close"
+          onClick={handleClose}
+          sx={{ position: 'absolute', right: 8, top: 8 }}
+        >
+          <CloseIcon />
+        </IconButton>
+      </DialogTitle>
+    );
 
-  let dialog=<Dialog open={true} onClose={handleClose}>{dialogTitle}
-  <DialogContent>
-    <PlaqueSelector item={{...highlightPlaque, targetHeight:rowHeight}} isHighlight={true} />
-  </DialogContent>
-  </Dialog>;
-  
-  if (["rebirth","wrebirth","49days"].includes(highlightPlaque.type)&&highlightPlaque.mediaFiles.length>0) {
-  dialog=<Dialog fullScreen open={true} onClose={handleClose}>{dialogTitle}<SVGPlaqueCardDetail/></Dialog>;
-}
+    return (
+      <Dialog fullScreen open={true} onClose={handleClose}>
+        {dialogTitle}
+        <SVGPlaqueCardDetail />
+      </Dialog>
+    );
+  }
 
-  return <>{dialog}</>;
+  let highlightPlaqueWidth = 1;
+
+  switch (highlightPlaque.type) {
+    case 'mmb':
+    case 'rebirth':
+    case 'ayw': {
+      highlightPlaqueWidth = (highlightPlaqueHeight / CARD_HEIGHT) * CARD_WIDTH;
+      break;
+    }
+    case 'wrebirth':
+    case 'wmmb': {
+      highlightPlaqueWidth = (highlightPlaqueHeight / W_CARD_HEIGHT) * W_CARD_WIDTH;
+      break;
+    }
+    default: {
+      highlightPlaqueWidth = (highlightPlaqueHeight / CARD_HEIGHT) * CARD_WIDTH;
+      break;
+    }
+  }
+  highlightPlaqueWidth = Math.floor(highlightPlaqueWidth * 1.08);
+
+  console.log(`highlight plaque container height: ${highlightPlaqueHeight}, width: ${highlightPlaqueWidth}`);
+
+  return (
+    <Modal
+      ref={modalRef}
+      show={Boolean(highlightPlaque)}
+      onHide={handleClose}
+      width={Math.floor(highlightPlaqueWidth)}
+      centered
+      style={{
+        position: "absolute",
+        top: "10%",
+        left: "50%",
+        transform: "translate(-50%, -10%)",
+        '--bs-modal-width': highlightPlaqueWidth,
+        width: highlightPlaqueWidth,
+      }}
+    >
+      <Modal.Header closeButton />
+      <Modal.Body style={{ height: `${Math.floor(highlightPlaqueHeight * 1.02)}px` }}>
+        <PlaqueSelector
+          item={{ ...highlightPlaque, targetHeight: highlightPlaqueHeight }}
+          isHighlight={true}
+        />
+      </Modal.Body>
+    </Modal>
+  );
 }
 
 export default HighlightPlaque;

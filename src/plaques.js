@@ -1,22 +1,28 @@
-
 import { useSelector } from 'react-redux'
 import {plaqueMeasurements} from "./SVGPlaqueCard"
 
 export const NUM_ROWS = 2;
 
+export function isPlaqueAllowedAtLocation(plaque, location) {
+  return location !== 'JMT' ||
+    (plaque.eventName || '').trim().toLowerCase() === 'elr 2026';
+}
+
 function isPlaqueExpired(currentDate, start, end) {
   const beginDate = new Date(start);
   const endDate = new Date(end);
-  const plaqueStarted = isNaN(beginDate) || (beginDate <= currentDate);
-  const plaqueNotExpired = isNaN(endDate) || (currentDate <= endDate);
 
+  const plaqueStarted = currentDate>=beginDate;
+  const plaqueNotExpired = (end.toLowerCase()=='permanent' || currentDate<=endDate);
   return plaqueStarted && plaqueNotExpired;
 }
 
-function CreatePlaquePages(plaques, imagesPerRow, rows, type, pageOffset) {
+export function CreatePlaquePages(plaques, imagesPerRow, rows, type, pageOffset) {
   const imagesPerPage=imagesPerRow*rows;
   let pages=[];
   let i=0;
+
+  // there are plaques that fills an entire page.
   for (; i<Math.floor(plaques.length/imagesPerPage); i++) {
     const plaqueOnPage=plaques.slice(i*imagesPerPage, (i+1)*imagesPerPage);
     const page={
@@ -29,146 +35,113 @@ function CreatePlaquePages(plaques, imagesPerRow, rows, type, pageOffset) {
     }
     pages.push(page);
   }
-  
-  if (plaques.length>i*imagesPerPage) {
-    const plaqueOnPage=plaques.slice(i*imagesPerPage);
-    const paddingLen= imagesPerPage-plaqueOnPage.length;
-    const padding=Array(paddingLen).fill(createPadItem(type));
+
+  // if there are leftover plaques, add them to the last page, pad the page with blank plaques.
+  if (plaques.length%imagesPerPage>0) {
+    const blankPlaquesCount=imagesPerPage - (plaques.length%imagesPerPage);
+    let plaquesLeft=plaques.slice(i*imagesPerPage);
+
+    for (let j=0; j<blankPlaquesCount; j++) {
+      plaquesLeft.push({id: "", beneficiary: "", sponsor: "", type: type, dateString: "", searchTerms:[], mediaFiles:[]});
+    }
+
     const page={
       index:pageOffset+i,
-      plaques:plaqueOnPage.concat(padding),
+      plaques:plaquesLeft,
       type:type,
       rows:rows,
-      ids:plaqueOnPage.map(p=>p.id),
-      searchTerms:plaqueOnPage.map(p=>p.searchTerms).flat()
-
+      ids:plaquesLeft.map(p=>p.id),
+      searchTerms:plaquesLeft.map(p=>p.searchTerms).flat()
     }
     pages.push(page);
-  } 
+  }
 
   return pages;
 }
 
-const createPadItem = (type) => ({
-  "id": null,
-  "beneficiary": "",
-  "sponsor": "",
-  "type": type,
-  "requestDate": "",
-  "expiryDate": "",
-  "searchTerms": [],
-  "mediaFiles": [],
-  "eventName": "",
-  location: [],
-  "searchable": false,
-});
+function compareDates(p1, p2) {
+  const d1=new Date(p1.requestDate);
+  const d2=new Date(p2.requestDate);
 
-function compareDates(plaque1, plaque2) {
-  const date1 = plaque1.requestDate;
-  const date2 = plaque2.requestDate;
+  // if d2 is later than d1, d2 - d1 is positive, p2 will be placed before p1.
+  // if d1 is later than d2, d2 - d1 is negative, p1 will be placed before p2.
+  if (d2 - d1!=0) {
+    return d2-d1;
+  }
 
-  const [mm1, dd1, yyyy1] = date1.split('/');
-  const [mm2, dd2, yyyy2] = date2.split('/');
-  
-  const d1 = new Date(yyyy1, mm1 - 1, dd1);
-  const d2 = new Date(yyyy2, mm2 - 1, dd2);
-  
-  if (d1 > d2) {
+  const e1=p1.expiryDate;
+  const e2=p2.expiryDate;
+
+  if (e1.toLowerCase()=='permanent' && e2.toLowerCase()!='permanent') {
     return -1;
-  } else if (d1 < d2) {
+  } else if (e1.toLowerCase()!='permanent' && e2.toLowerCase()=='permanent') {
     return 1;
+  } else if (e1.toLowerCase()=='permanent' && e2.toLowerCase()=='permanent') {
+    return p2.id-p1.id;
   } else {
-    return 0;
+    const ed1=new Date(e1);
+    const ed2=new Date(e2);
+    if (ed2 - ed1!=0) {
+      return ed2-ed1;
+    } else {
+      return p2.id-p1.id;
+    }
   }
 }
 
 export function preprocessSvgPlaques(singleRowImagesPerRow, doubleRowImagesPerRow, location, types, plaquesOnFile, useConfigOrder = false) {
-    // this produce the current date at 00:00 (without current time)
-  // new Date() returns the current datetime, toDateString returns only the date part of the timestamp. new Date(currentDateString) returns the current date at 00:00.
   const currentDate = new Date(new Date().toDateString());
 
-// single row view of all plaques from new to old, no temple location filter, no show on TV filter
-// for taking photos of plaques. 
-// have not seen a need for taking photos of Dharma Assembly plaques
-// thus apply a filter to exclude Dharma Assembly plaques.
-if (location=="photoBooth") {
-  const p1=plaquesOnFile.filter(p=>{
-    // do not accept plaques that do not have a request date or expiry date.
-    if (p.requestDate == null || p.requestDate.length==0 || p.expiryDate==null || p.expiryDate.length==0) {
-      return false;
+  // Full-height, mixed-type photo booth rows, including Dharma Assembly plaques.
+  if (location && location.toLowerCase() === "photobooth") {
+    const plaques = plaquesOnFile.filter(p => {
+      if (!p.requestDate || !p.expiryDate) return false;
+      return p.expiryDate.toLowerCase() === "permanent" ||
+        !(new Date(p.expiryDate) < currentDate);
+    }).sort((x, y) => new Date(y.requestDate) - new Date(x.requestDate));
+
+    const imagesPerPage = Math.max(1, singleRowImagesPerRow || 1);
+    let pages = [];
+    for (let offset = 0; offset < plaques.length; offset += imagesPerPage) {
+      const plaqueOnPage = plaques.slice(offset, offset + imagesPerPage);
+      pages.push({
+        index: pages.length,
+        plaques: plaqueOnPage,
+        type: plaqueOnPage[0].type,
+        rows: 1,
+        ids: plaqueOnPage.map(p => p.id),
+        searchTerms: plaqueOnPage.map(p => p.searchTerms).flat()
+      });
     }
-
-    // not expired or permanent plaque
-    if (p.expiryDate!="Permanent" && new Date(p.expiryDate)<currentDate) {
-      return false
-    }      
-    
-    // console.log(p.eventName)
-    if (p.eventName!=null && p.eventName.length>0) {
-      return false
-    }
-
-    return true
-  });
-
-  console.log("plaque photo booth, after filtering", p1);
-
-  const p2=p1.sort((x, y)=>new Date(y.requestDate)-new Date(x.requestDate));
-
-  console.log("plaque photo booth, after sorting", p2);
-
-  const plaques=p2.map(addFontSizes);
-
-  console.log("photo booth plaques, first five:\n", plaques.slice(0, 5),
-  "last five:\n", plaques.slice(plaques.length-5));
-  // console.log("all photo booth plaques", plaques);
-
-  const imagesPerPage=singleRowImagesPerRow;
-  let pages=[];
-  let i=0;
-  // 50 pages of plaques seem enough for photo booth.
-  for (; i<50 && i<Math.floor(plaques.length/imagesPerPage); i++) {
-    const plaqueOnPage=plaques.slice(i*imagesPerPage, (i+1)*imagesPerPage);
-    // type can't be defined, plaques of different types are mixed.
-    const page={
-      index:i,
-      plaques:plaqueOnPage,
-      type:plaqueOnPage[0].type,
-      rows:1,
-      ids:plaqueOnPage.map(p=>p.id),
-      searchTerms:plaqueOnPage.map(p=>p.searchTerms).flat()
-    }
-    pages.push(page);
+    return pages;
   }
-
-
-  console.log(`created ${pages.length} pages of plaques photo booth, each page have ${imagesPerPage} plaques`);
-  return pages;
-}
 
   // filter out expired plaques, order plaques from newest to oldest, and calculate font sizes
   let plaques = plaquesOnFile.filter(
     p => {
-      // do not accept plaques that do not have a request date or expiry date.
-      if (p.requestDate == null || p.requestDate.length==0 || p.expiryDate==null || p.expiryDate.length==0) {
+      if (!isPlaqueAllowedAtLocation(p, location)) {
+        return false;
+      }
+      if (p.requestDate == null || p.requestDate.length == 0 || p.expiryDate == null || p.expiryDate.length == 0) {
         return false;
       }
 
       return isPlaqueExpired(
-      currentDate, 
-      p.requestDate, 
-      p.expiryDate)
+        currentDate,
+        p.requestDate,
+        p.expiryDate
+      );
     })
     .slice()
     .sort(compareDates)
     .map(addFontSizes);
 
-  let regularPlaquesRowsPerPage=2;
+  let regularPlaquesRowsPerPage = 2;
 
-// regular plaque view apply temple location filter and show on TV filter.
-  plaques=plaques.filter(p=>p.locations.includes(location)).filter(p=>p.showOnTv==null || p.showOnTv==true);
+  // regular plaque view apply temple location filter and show on TV filter.
+  plaques = plaques.filter(p => p.locations.includes(location)).filter(p => p.showOnTv == null || p.showOnTv == true);
 
-  let selected=[];
+  let selected = [];
 
   if (useConfigOrder) {
     for (const typeKey of types) {
@@ -182,176 +155,461 @@ if (location=="photoBooth") {
     }
     return selected;
   }
-  
+
   if (types.includes("mmb")) {
-    const mmbPlaques=plaques.filter(p=>p.type==="mmb");
-    const existingPagesLen=selected.length;
-    selected=selected.concat(
+    const mmbPlaques = plaques.filter(p => p.type === "mmb");
+    selected = selected.concat(
       CreatePlaquePages(
-        mmbPlaques, 
-        (regularPlaquesRowsPerPage==2)?doubleRowImagesPerRow:singleRowImagesPerRow,
-        regularPlaquesRowsPerPage, 
-        'mmb', 
-        existingPagesLen));
+        mmbPlaques,
+        (regularPlaquesRowsPerPage == 2) ? doubleRowImagesPerRow : singleRowImagesPerRow,
+        regularPlaquesRowsPerPage,
+        'mmb',
+        selected.length
+      )
+    );
   }
 
   if (types.includes("rebirth")) {
-    const rebirthPlaques=plaques.filter(p=>p.type==="rebirth");
-    const existingPagesLen=selected.length;
-    selected=selected.concat(
+    const rebirthPlaques = plaques.filter(p => p.type === "rebirth");
+    selected = selected.concat(
       CreatePlaquePages(
-        rebirthPlaques, 
-        (regularPlaquesRowsPerPage==2)?doubleRowImagesPerRow:singleRowImagesPerRow,
-        regularPlaquesRowsPerPage, 
-        'rebirth', 
-        existingPagesLen));
+        rebirthPlaques,
+        (regularPlaquesRowsPerPage == 2) ? doubleRowImagesPerRow : singleRowImagesPerRow,
+        regularPlaquesRowsPerPage,
+        'rebirth',
+        selected.length
+      )
+    );
   }
 
   if (types.includes("ayw")) {
-    const wishPlaques=plaques.filter(p=>p.type==="ayw");
-    const existingPagesLen=selected.length;
-    selected=selected.concat(
+    const wishPlaques = plaques.filter(p => p.type === "ayw");
+    selected = selected.concat(
       CreatePlaquePages(
-        wishPlaques, 
-        (regularPlaquesRowsPerPage==2)?doubleRowImagesPerRow:singleRowImagesPerRow,
-        regularPlaquesRowsPerPage, 
-        'ayw', 
-        existingPagesLen));
+        wishPlaques,
+        (regularPlaquesRowsPerPage == 2) ? doubleRowImagesPerRow : singleRowImagesPerRow,
+        regularPlaquesRowsPerPage,
+        'ayw',
+        selected.length
+      )
+    );
   }
 
   if (types.includes("wmmb")) {
-    const wmmbPlaques=plaques.filter(p=>p.type==="wmmb").map(addFontSizes);
-    const existingPagesLen=selected.length;
-    selected=selected.concat(CreatePlaquePages(wmmbPlaques, singleRowImagesPerRow, 1, 'wmmb', existingPagesLen));
+    const wmmbPlaques = plaques.filter(p => p.type === "wmmb").map(addFontSizes);
+    selected = selected.concat(CreatePlaquePages(wmmbPlaques, singleRowImagesPerRow, 1, 'wmmb', selected.length));
   }
 
   if (types.includes("wrebirth")) {
-    const wRebirthPlaques=plaques.filter(p=>p.type==="wrebirth").map(addFontSizes);
-    const existingPagesLen=selected.length;
-    selected=selected.concat(CreatePlaquePages(wRebirthPlaques, singleRowImagesPerRow, 1, 'wrebirth', existingPagesLen));
+    const wRebirthPlaques = plaques.filter(p => p.type === "wrebirth").map(addFontSizes);
+    selected = selected.concat(CreatePlaquePages(wRebirthPlaques, singleRowImagesPerRow, 1, 'wrebirth', selected.length));
   }
 
   return selected;
 }
-
-// export function getSearchView(allPlaques, picsPerCol, searchResult) {
-//   const resultIndex=allPlaques.findIndex(
-//     (p)=>p.id===searchResult.id
-//   );
-
-//   if (resultIndex===-1){
-//     return [];
-//   }
-
-//   const imagesPerPage=picsPerCol * NUM_ROWS;
-//   const page=(resultIndex-(resultIndex%imagesPerPage))/imagesPerPage;
-
-//   return getImages(allPlaques, picsPerCol, page);
-
-// }
 
 export function searchPlaques(allPlaques, searchTerms) {
   if (searchTerms == null || searchTerms.length === 0) {
     return null;
   }
 
-  const query=searchTerms[0];
-  // searchTerms = searchTerms.map(s => s.toLowerCase());
+  const query = searchTerms[0];
   for (const plaqueOnPage of allPlaques) {
     if (!plaqueOnPage.searchTerms.includes(query)) {
       continue;
     }
 
-    const plaque=plaqueOnPage.plaques.find(p=>p.searchTerms.includes(query));
+    const plaque = plaqueOnPage.plaques.find(p => p.searchTerms.includes(query));
     return {
       page: plaqueOnPage.index,
-      plaque:plaque
-    }
+      plaque: plaque
+    };
   }
 
   return null;
 }
 
-let textMeasurementObj=null
+export function processSearchResults(singleRowImagesPerRow, doubleRowImagesPerRow, results) {
+  const currentDate = new Date(new Date().toDateString());
 
-function addFontSizes(plaque) {
-  const beneficiaryTextFontFamily = '"Playfair Display", Kaiti, "Gowun Batang"'
-  const sponsorTextFontFamily= '"Playfair Display", Kaiti, "Gowun Batang"'
-  const dateStringFontFamily='Roboto'
+  let plaques = results.filter(
+    p => {
+      if (p.requestDate == null || p.requestDate.length == 0 || p.expiryDate == null || p.expiryDate.length == 0) {
+        return false;
+      }
 
-  plaque.dateString= genDateString(plaque);
+      return isPlaqueExpired(
+        currentDate,
+        p.requestDate,
+        p.expiryDate
+      );
+    })
+    .sort(compareDates)
+    .map(addFontSizes);
 
-  // beneficiary text sometimes have trailing white spaces.
-  // remove trailing white spaces.
-  plaque.beneficiary=plaque.beneficiary.trim();
+  let regularPlaquesRowsPerPage = 2;
+  let selected = [];
 
-  const measurements=plaqueMeasurements[plaque.type]
+  const mmbPlaques = plaques.filter(p => p.type === "mmb");
+  selected = selected.concat(
+    CreatePlaquePages(
+      mmbPlaques,
+      (regularPlaquesRowsPerPage == 2) ? doubleRowImagesPerRow : singleRowImagesPerRow,
+      regularPlaquesRowsPerPage,
+      'mmb',
+      selected.length
+    )
+  );
 
-  if (measurements==null) {
+  const rebirthPlaques = plaques.filter(p => p.type === "rebirth");
+  selected = selected.concat(
+    CreatePlaquePages(
+      rebirthPlaques,
+      (regularPlaquesRowsPerPage == 2) ? doubleRowImagesPerRow : singleRowImagesPerRow,
+      regularPlaquesRowsPerPage,
+      'rebirth',
+      selected.length
+    )
+  );
+
+  const wishPlaques = plaques.filter(p => p.type === "ayw");
+  selected = selected.concat(
+    CreatePlaquePages(
+      wishPlaques,
+      (regularPlaquesRowsPerPage == 2) ? doubleRowImagesPerRow : singleRowImagesPerRow,
+      regularPlaquesRowsPerPage,
+      'ayw',
+      selected.length
+    )
+  );
+
+  const wmmbPlaques = plaques.filter(p => p.type === "wmmb").map(addFontSizes);
+  selected = selected.concat(CreatePlaquePages(wmmbPlaques, singleRowImagesPerRow, 1, 'wmmb', selected.length));
+
+  const wRebirthPlaques = plaques.filter(p => p.type === "wrebirth").map(addFontSizes);
+  selected = selected.concat(CreatePlaquePages(wRebirthPlaques, singleRowImagesPerRow, 1, 'wrebirth', selected.length));
+
+  return selected;
+}
+
+let textMeasurementObj = null;
+
+const SENTENCE_WORDS = new Set([
+  'i', 'me', 'my', 'we', 'our', 'he', 'him', 'his', 'she', 'her', 'they', 'them', 'their',
+  'who', 'whom', 'whose', 'which', 'that', 'what',
+  'is', 'am', 'are', 'was', 'were', 'be', 'being', 'been',
+  'have', 'has', 'had', 'do', 'does', 'did',
+  'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must',
+  'wish', 'wishes', 'wishing', 'passed', 'away', 'came', 'come', 'went', 'go', 'gone',
+  'died', 'killed', 'struck', 'murdered', 'born',
+  'get', 'gets', 'getting', 'got', 'allows', 'allowed', 'allowing',
+  'preventing', 'obstructing', 'help', 'helping', 'remove', 'removing',
+  'meet', 'support', 'protect', 'cure', 'bless', 'improve', 'improving', 'cultivate', 'cultivation',
+  'while', 'because', 'since', 'although', 'so', 'where', 'when', 'if'
+]);
+
+const NAME_PARTICLES = new Set(['de', 'del', 'da', 'di', 'la', 'las', 'los', 'von', 'van', 'den', 'der', 'bin', 'bte', 'al', 'y']);
+
+function countCjkCharacters(text) {
+  const matches = text.match(/[\u4e00-\u9fff\uac00-\ud7af\u3040-\u30ff]/g);
+  return matches ? matches.length : 0;
+}
+
+function getBracketRanges(text) {
+  const OPEN_BRACKETS = '([（【［{';
+  const CLOSE_BRACKETS = ')]）】］}';
+  const ranges = [];
+  const stack = [];
+  for (let idx = 0; idx < text.length; idx++) {
+    const ch = text[idx];
+    if (OPEN_BRACKETS.includes(ch)) {
+      stack.push([ch, idx]);
+    } else if (CLOSE_BRACKETS.includes(ch)) {
+      if (stack.length > 0) {
+        const [openCh, openIdx] = stack.pop();
+        ranges.push([openIdx, idx]);
+      }
+    }
+  }
+  return ranges;
+}
+
+function isInsideBrackets(idx, bracketRanges) {
+  for (const [start, end] of bracketRanges) {
+    if (start < idx && idx < end) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatCjkText(text) {
+  const trimmed = text.trim();
+  const totalLen = trimmed.length;
+  if (totalLen <= 10) {
+    return text;
+  }
+
+  const puncRegex = /[，,、。.;；!！?？:：\s]/g;
+  let match;
+  let bestSplit = null;
+  let bestDist = Infinity;
+  const target = totalLen / 2;
+
+  while ((match = puncRegex.exec(trimmed)) !== null) {
+    const idx = match.index + match[0].length;
+    const l1 = trimmed.slice(0, idx).trim();
+    const l2 = trimmed.slice(idx).trim();
+    if (l1.length >= 4 && l2.length >= 4) {
+      const dist = Math.abs(l1.length - target);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSplit = [l1, l2];
+      }
+    }
+  }
+
+  if (bestSplit) {
+    return bestSplit[0] + '\n' + bestSplit[1];
+  }
+
+  const mid = Math.floor(totalLen / 2);
+  return trimmed.slice(0, mid) + '\n' + trimmed.slice(mid);
+}
+
+function isLikelyPersonName(text) {
+  if (/[.!?]$/.test(text)) {
+    return false;
+  }
+  const words = text.split(/\s+/);
+  const tokens = words.map(w => w.toLowerCase().replace(/[^a-z]/g, '')).filter(Boolean);
+  if (tokens.some(t => SENTENCE_WORDS.has(t))) {
+    return false;
+  }
+  const nonParticles = words.filter(w => !NAME_PARTICLES.has(w.toLowerCase()));
+  if (nonParticles.length > 5) {
+    return false;
+  }
+  return words.every(w => {
+    const firstChar = w[0];
+    return firstChar === firstChar.toUpperCase() || NAME_PARTICLES.has(w.toLowerCase()) || w.includes('-');
+  });
+}
+
+export function formatBeneficiaryText(text) {
+  if (!text || typeof text !== 'string') {
+    return text;
+  }
+  if (text.includes('\n')) {
+    return text;
+  }
+
+  const trimmed = text.trim();
+  const totalLen = trimmed.length;
+  const cjkCount = countCjkCharacters(trimmed);
+
+  if (cjkCount > 10 && (cjkCount / totalLen) >= 0.5) {
+    return formatCjkText(trimmed);
+  }
+
+  const trailingBracketMatch = trimmed.match(/^(.*?)\s*([\(（\[【][^\)）\]】]+[\)）\]】])$/);
+  if (trailingBracketMatch) {
+    const prefix = trailingBracketMatch[1].trim();
+    const bracketPart = trailingBracketMatch[2].trim();
+    const prefixBrackets = getBracketRanges(prefix);
+    if (prefix.length >= 10 && totalLen >= 22 && prefixBrackets.length === 0) {
+      return prefix + '\n' + bracketPart;
+    }
+  }
+
+  const bracketRanges = getBracketRanges(trimmed);
+  if (bracketRanges.length === 0 && isLikelyPersonName(trimmed) && totalLen <= 42) {
+    return text;
+  }
+
+  if (totalLen < 26) {
+    return text;
+  }
+
+  const candidateIndices = [];
+  for (let idx = 0; idx < trimmed.length; idx++) {
+    const ch = trimmed[idx];
+    if (/\s/.test(ch) || (ch === '-' && idx > 0 && idx < trimmed.length - 1)) {
+      if (!isInsideBrackets(idx, bracketRanges)) {
+        candidateIndices.push(idx);
+      }
+    }
+  }
+
+  if (candidateIndices.length === 0) {
+    return text;
+  }
+
+  let best2 = null;
+  let bestDiff = Infinity;
+  for (const idx of candidateIndices) {
+    let l1, l2;
+    if (/\s/.test(trimmed[idx])) {
+      l1 = trimmed.slice(0, idx).trim();
+      l2 = trimmed.slice(idx + 1).trim();
+    } else {
+      l1 = trimmed.slice(0, idx).trim();
+      l2 = trimmed.slice(idx).trim();
+    }
+    const len1 = l1.length;
+    const len2 = l2.length;
+    const minL = Math.min(len1, len2);
+    const maxL = Math.max(len1, len2);
+    if (minL < 5 || minL / maxL < 0.40) {
+      continue;
+    }
+    const diff = Math.abs(len1 - len2);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best2 = [l1, l2];
+    }
+  }
+
+  let best3 = null;
+  if (totalLen > 55 && candidateIndices.length >= 2) {
+    let bestVar = Infinity;
+    const target3 = totalLen / 3;
+    for (let i = 0; i < candidateIndices.length - 1; i++) {
+      for (let j = i + 1; j < candidateIndices.length; j++) {
+        const idx1 = candidateIndices[i];
+        const idx2 = candidateIndices[j];
+        const l1 = trimmed.slice(0, idx1).trim();
+        const l2 = trimmed.slice(idx1 + 1, idx2).trim();
+        const l3 = trimmed.slice(idx2 + 1).trim();
+        const lens = [l1.length, l2.length, l3.length];
+        const minL = Math.min(...lens);
+        const maxL = Math.max(...lens);
+        if (minL < 6 || minL / maxL < 0.45) {
+          continue;
+        }
+        const variance = lens.reduce((sum, l) => sum + Math.pow(l - target3, 2), 0);
+        if (variance < bestVar) {
+          bestVar = variance;
+          best3 = [l1, l2, l3];
+        }
+      }
+    }
+  }
+
+  if (totalLen > 55 && best3) {
+    return best3.join('\n');
+  } else if (best2) {
+    return best2.join('\n');
+  } else if (best3) {
+    return best3.join('\n');
+  } else {
+    return text;
+  }
+}
+
+export function addFontSizes(plaque) {
+  const beneficiaryTextFontFamily = '"Playfair Display", Kaiti, "Gowun Batang"';
+  const sponsorTextFontFamily = '"Playfair Display", Kaiti, "Gowun Batang"';
+  const dateStringFontFamily = 'Roboto';
+
+  plaque.dateString = genDateString(plaque);
+
+  const measurements = plaqueMeasurements[plaque.type];
+
+  if (measurements == null) {
     return plaque;
   }
 
-  // bandage fix for text overflowing, some beneficiary text and date string of temporary plaques overflow.
-  // there is something off with the calculation, I don't know what it is.
-  // multiply a factor on the beneficiary and datestring width.
-  // it fixes the issue for now.
-  let beneficiaryTextSize=measurements.beneficiary.defaultFontSize;
-  if (plaque.beneficiary) {
-    beneficiaryTextSize=calculateFontSize(plaque.beneficiary, measurements.beneficiary.width*0.92, measurements.beneficiary.height, measurements.beneficiary.defaultFontSize, beneficiaryTextFontFamily);
+  const beneficiary = formatBeneficiaryText(plaque.beneficiary);
+
+  let beneficiaryTextSize = measurements.beneficiary.defaultFontSize;
+  if (beneficiary) {
+    beneficiaryTextSize = calculateFontSize(beneficiary, measurements.beneficiary.width * 0.92, measurements.beneficiary.height, measurements.beneficiary.defaultFontSize, beneficiaryTextFontFamily);
   }
 
-  let sponsorTextSize=measurements.sponsor.defaultFontSize;
+  let sponsorTextSize = measurements.sponsor.defaultFontSize;
   if (plaque.sponsor) {
-    sponsorTextSize=calculateFontSize(plaque.sponsor, measurements.sponsor.width, measurements.sponsor.height, measurements.sponsor.defaultFontSize, sponsorTextFontFamily);
+    sponsorTextSize = calculateFontSize(plaque.sponsor, measurements.sponsor.width, measurements.sponsor.height, measurements.sponsor.defaultFontSize, sponsorTextFontFamily);
   }
 
-  let dateStringSize=measurements.dateString.defaultFontSize;
+  let dateStringSize = measurements.dateString.defaultFontSize;
   if (plaque.dateString) {
-    dateStringSize=calculateFontSize(plaque.dateString, measurements.dateString.width*0.88, measurements.dateString.height, measurements.dateString.defaultFontSize, dateStringFontFamily)
+    dateStringSize = calculateFontSize(plaque.dateString, measurements.dateString.width * 0.9, measurements.dateString.height, measurements.dateString.defaultFontSize, dateStringFontFamily);
   }
 
   return {
     ...plaque,
+    beneficiary,
     beneficiaryTextSize,
     sponsorTextSize,
     dateStringSize
-  }
+  };
 }
 
-function calculateFontSize(inStr, maxWidth, maxHeight, startingFontSize, fontFamily) {
-    let fontSize = startingFontSize;
+function calculateFontSize(inStr, maxWidth, maxHeight, defaultFontSize, fontFamily) {
+  if (textMeasurementObj == null) {
+    textMeasurementObj = document.createElement('span');
+    textMeasurementObj.style.position = 'absolute';
+    textMeasurementObj.style.top = '-9999px';
+    textMeasurementObj.style.left = '-9999px';
+    textMeasurementObj.style.visibility = 'hidden';
+    textMeasurementObj.style.lineHeight = 1.25;
+    document.body.appendChild(textMeasurementObj);
+  }
 
-    // reuse the span object, create new if span object is not available.
-    if (textMeasurementObj == null) {
-      textMeasurementObj = document.createElement('span')
-      textMeasurementObj.style.visibility="hidden"
-      document.body.appendChild(textMeasurementObj)
+  inStr = inStr.replace(/\n/g, '<br/>');
+  textMeasurementObj.style.fontFamily = fontFamily;
+  textMeasurementObj.style.fontSize = `${defaultFontSize}px`;
+  textMeasurementObj.innerHTML = inStr;
 
-    }
-
-    textMeasurementObj.style.fontFamily = fontFamily;
+  let fontSize = defaultFontSize;
+  while (fontSize > 1 && (textMeasurementObj.offsetWidth >= maxWidth || textMeasurementObj.offsetHeight >= maxHeight)) {
+    fontSize--;
     textMeasurementObj.style.fontSize = `${fontSize}px`;
-    textMeasurementObj.innerText = inStr;
+  }
 
-    while (fontSize > 1 && (textMeasurementObj.offsetWidth >= maxWidth || textMeasurementObj.offsetHeight >= maxHeight)) {
-        fontSize--;
-        textMeasurementObj.style.fontSize = `${fontSize}px`;
-    }
-    return fontSize;
+  return fontSize;
 }
 
 function genDateString(plaque) {
   if (plaque.eventName) {
-    return plaque.eventName;
-  } 
+    let eventName = plaque.eventName.trim();
+    if (/medicine master buddha/i.test(eventName)) {
+      eventName = eventName.replace(/medicine master buddha/gi, 'MMB');
+    }
+    return eventName;
+  }
 
-  if (plaque.expiryDate.toLowerCase() == 'permanent') {
+  if (plaque.expiryDate && plaque.expiryDate.toLowerCase() === 'permanent') {
     return `P${plaque.id}`;
   }
 
-  if (plaque.requestDate || plaque.expiryDate) {
-    return `${plaque.requestDate}-${plaque.expiryDate}`;
+  if (plaque.expiryDate) {
+    return `${plaque.requestDate} - ${plaque.expiryDate}`;
   }
 
   return '';
+}
+
+export function getAutocompleteOptions(plaquesOnFile) {
+  const forbiddenSearchTerms = [
+    /Depression/, /Manic/, /Gambling/, /Paranoia/, /Creditor/, /Anxiety/, /Cancer/
+  ];
+  let searchTerms = new Set(plaquesOnFile.map(p => [p.beneficiary, p.sponsor]).flat());
+  console.log(`found ${searchTerms.size} search terms from beneficairy and sponsor texts of plaques`);
+
+  const options = Array.from(searchTerms).filter(
+    t => {
+      if (t == null) return false;
+      for (let i = 0; i < forbiddenSearchTerms.length; i++) {
+        if (forbiddenSearchTerms[i].exec(t)) {
+          return false;
+        }
+      }
+      return true;
+    }
+  );
+
+  console.log(`${options.length} filtered search terms, first five are`, options.slice(0, 5));
+  return options;
 }

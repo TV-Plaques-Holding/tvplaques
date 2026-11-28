@@ -1,16 +1,18 @@
-import mmb from './resources/mmb.svg';
-import rebirth from './resources/rebirth.svg';
+import mmb from './resources/mmb-border.svg';
+import rebirth from './resources/rebirth-border.svg';
 import wish from './resources/RuYiPlaque_7_24.svg';
 import wmmb from './resources/W_mmb.svg';
 import wrebirth from './resources/W_rebirth.svg';
 import "./WPlaque.css";
+import { useSelector } from 'react-redux';
 
 import {SvgFile, TextOverlay} from './SVGOverlay';
 
 export const CARD_HEIGHT = 612;
 export const CARD_WIDTH = 204;
 export const CARD_MARGIN = 0;
-const MMB_COLOR = '#e4503a';
+const OLD_MMB_COLOR = '#ee203b';
+const NEW_MMB_COLOR = '#ee203b';
 
 // the text boxes width of each type of plaques 
 export const plaqueMeasurements={
@@ -119,22 +121,21 @@ const SVG_STYLE = (color, shadowColor = color) => ({
 });
 
 export function MmbPlaque(props) {
-  let svgDivStyle=SVG_STYLE(MMB_COLOR);
+  const mmbColor = props.mmbColor === "new" ? NEW_MMB_COLOR : OLD_MMB_COLOR;
+  let svgDivStyle=SVG_STYLE(mmbColor);
   let svgStyle={
-    height:"564px",
-    width:"163px",
-    translate:"20px 27px"
+    height:"619px",
+    width:"203px",
   };
 
   if (props.isHighlight) {
     svgDivStyle.boxShadow="";
-    svgStyle.translate="20.5px 27px"
   }
 
   // date string box top left (28, 540), top right (134, 540), bottom left (28, 558), bottom right (134, 558)
   return (
      <div style={CARD_STYLE(props)}>
-      <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} >
+      <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} beneficiary={props.item.beneficiary ?? ""} sponsor={props.item.sponsor ?? ""} type={props.item.type ?? ""} eventName={props.item.eventName ?? ""}>
         <img src={mmb} alt="svg" style={svgStyle} />
         </div>
         <TextOverlay text={props.item.beneficiary} position={{x:105, y:375}} vertical={true} maxHeight={64} maxExtent={250} fontSize={props.item.beneficiaryTextSize} variant="h1" />
@@ -154,25 +155,23 @@ MmbPlaque.defaultProps = {
 export function RebirthPlaque(props) {
   let svgDivStyle=SVG_STYLE('#d2b000');
   let svgStyle={
-    height:"564px",
-    width:"163px",
-    translate:"20px 27px"
+    height:"611px",
+    width:"203px",
   };
 
   if (props.isHighlight) {
     svgDivStyle.boxShadow="";
-    svgStyle.translate="20.5px 27px"
   }
 
   // beneficiary string box top left (50, 196), top right (110, 195), bottom left (50, 478), bottom right (110, 479)
   return (
      <div style={CARD_STYLE(props)}>
-        <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} >
+        <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} beneficiary={props.item.beneficiary ?? ""} sponsor={props.item.sponsor ?? ""} type={props.item.type ?? ""} eventName={props.item.eventName ?? ""}>
         <img src={rebirth} alt="svg" style={svgStyle} />
         </div>
         <TextOverlay text={props.item.beneficiary} position={{x:102, y:365}} vertical={true} maxExtent={262} maxHeight={64} fontSize={props.item.beneficiaryTextSize} variant="h1" />
         <TextOverlay text={props.item.sponsor} position={{x:55, y:410}} vertical={true} maxExtent={180} maxHeight={35} fontSize={props.item.sponsorTextSize} variant="h2" />
-        <TextOverlay text={props.item.dateString} position={{x:103, y:576}} maxExtent={105} maxHeight={20} fontSize={props.item.dateStringSize} variant="h6" />
+        <TextOverlay text={props.item.dateString} position={{x:103, y:573}} maxExtent={105} maxHeight={20} fontSize={props.item.dateStringSize} variant="h6" />
      </div>
   ); 
 }
@@ -199,12 +198,12 @@ export function WishPlaque(props) {
 
   return (
      <div style={CARD_STYLE(props)}>
-     <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null}>
+     <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} beneficiary={props.item.beneficiary ?? ""} sponsor={props.item.sponsor ?? ""} type={props.item.type ?? ""} eventName={props.item.eventName ?? ""}>
      <img src={wish} alt="svg" style={svgStyle} />
         </div>
         <TextOverlay text={props.item.beneficiary} position={{x:105, y:349}} vertical={true} maxExtent={249} maxHeight={64} fontSize={props.item.beneficiaryTextSize} variant="h1" />
         <TextOverlay text={props.item.sponsor} position={{x:56, y:380}} vertical={true} maxExtent={180} maxHeight={35} fontSize={props.item.sponsorTextSize} variant="h2" />
-        <TextOverlay text={props.item.dateString} position={{x:102, y:574}} maxExtent={110} maxHeight={20} fontSize={props.item.dateStringSize} variant="h6" />
+        <TextOverlay text={props.item.dateString} position={{x:102, y:573}} maxExtent={110} maxHeight={20} fontSize={props.item.dateStringSize} variant="h6" />
      </div>
   ); 
 }
@@ -236,7 +235,8 @@ const W_SVG_STYLE = (color, shadowColor = color) => ({
 
  function WMmbPlaque(props) {
 
-    let svgDivStyle=W_SVG_STYLE(MMB_COLOR);
+    const mmbColor = props.mmbColor === "new" ? NEW_MMB_COLOR : OLD_MMB_COLOR;
+    let svgDivStyle=W_SVG_STYLE(mmbColor);
     let svgStyle={
       height:"722px",
       width:"296px"
@@ -251,7 +251,7 @@ const W_SVG_STYLE = (color, shadowColor = color) => ({
     // date string: top left (91, 652), top right (205, 652), bottom left (91, 666), bottom right (205, 666)
     return (
        <div style={W_CARD_STYLE(props)}>
-       <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null}>
+       <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} beneficiary={props.item.beneficiary ?? ""} sponsor={props.item.sponsor ?? ""} type={props.item.type ?? ""} eventName={props.item.eventName ?? ""}>
        <img src={wmmb} alt="svg" style={svgStyle} />
           </div>
           <TextOverlay text={props.item.beneficiary} position={{x:155, y:410}} vertical={true} maxExtent={285} maxHeight={101} fontSize={props.item.beneficiaryTextSize} variant="h1" />
@@ -278,7 +278,7 @@ const W_SVG_STYLE = (color, shadowColor = color) => ({
     // date string: top left (79, 661), top right (217, 661), bottom left (79, 678), bottom right (217, 678)
     return (
        <div style={W_CARD_STYLE(props)}>
-       <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null}>
+       <div style={svgDivStyle} plaqueId={props.item.id} jotformSubmissionId={props.item.jotformSubmissionId ?? null} beneficiary={props.item.beneficiary ?? ""} sponsor={props.item.sponsor ?? ""} type={props.item.type ?? ""} eventName={props.item.eventName ?? ""}>
        <img src={wrebirth} alt="svg" style={svgStyle} />
           </div>
           <TextOverlay text={props.item.beneficiary} position={{x:153, y:426}} vertical={true} maxExtent={253} maxHeight={97} fontSize={props.item.beneficiaryTextSize} variant="h1" />
@@ -290,19 +290,21 @@ const W_SVG_STYLE = (color, shadowColor = color) => ({
 
 export function PlaqueSelector(props) {
   const type = props.item.type;
+  const mmbColor = useSelector((state) => state.mmbColor);
+  const plaqueProps = {...props, mmbColor};
   
   // console.log(`render plaque of type=${type}, targetHeight=${props.item.targetHeight}`)
   
   if (type === 'mmb') {
-    return MmbPlaque(props);
+    return MmbPlaque(plaqueProps);
   } else if (type === 'rebirth') {
-    return RebirthPlaque(props);
+    return RebirthPlaque(plaqueProps);
   } else if (type === 'ayw') {
-    return WishPlaque(props);
+    return WishPlaque(plaqueProps);
   }   else if (type === 'wrebirth') {
-    return WRebirthPlaque(props);
+    return WRebirthPlaque(plaqueProps);
   } else if (type === 'wmmb') {
-    return WMmbPlaque(props);
+    return WMmbPlaque(plaqueProps);
   } else {
     console.log('Undefined type: ' + type);
     return `undefined: ${type}`;

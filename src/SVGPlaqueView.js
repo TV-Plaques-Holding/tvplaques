@@ -1,11 +1,12 @@
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import Gallery from 'react-grid-gallery';
-import {ImageList, ImageListItem} from '@mui/material'
+import {ImageList, ImageListItem, ImageListItemBar} from '@mui/material'
 import { useDispatch, useSelector } from 'react-redux';
 import { PlaqueSelector, CARD_MARGIN } from './SVGPlaqueCard';
 import {Stack, Box} from '@mui/material';
 import Masonry from '@mui/lab/Masonry';
+import { addFontSizes } from './plaques';
 
 // need to set to 3 to avoid a scroll bar on 4k resolution.
 export const MARGIN_PIXELS = 1;
@@ -30,75 +31,43 @@ function SVGPlaqueView(props) {
   const singleRowImagesPerRow = useSelector((state) => state.singleRowImagesPerRow);
   const doubleRowImagesPerRow=useSelector((state) => state.picsPerCol);
   const colWidth=useSelector((s)=>s.colWidth);
+  const isPhotoBooth = useSelector((state) => state.location === "photobooth");
+  const visiblePlaques = useMemo(() => isPhotoBooth
+    ? plaqueOnPage.plaques.map(addFontSizes)
+    : plaqueOnPage.plaques, [isPhotoBooth, plaqueOnPage]);
 
   const dispatch = useDispatch();
 
   const rowHeight=(plaqueOnPage.rows===1)?singleRowHeight:doubleRowHeight;
   const imagesPerRow=(plaqueOnPage.rows===1)?singleRowImagesPerRow:doubleRowImagesPerRow;
 
-  const arrangedPlaques = getImagesFromMetadata(plaqueOnPage.plaques, {width: colWidth, height: rowHeight});
+  const arrangedPlaques = getImagesFromMetadata(visiblePlaques, {width: colWidth, height: rowHeight});
 
   if (plaqueOnPage.rows===1) {
 
-    let masonryStyle={ backgroundColor:"black",  
-    // the plus number eliminates white margin on the bottom
-    height: window.screen.height+8,  
-    width: window.screen.width, 
-    marginLeft: "0px", 
-    marginTop: "0px", 
-    // marginRight: "33px"
-    //  overflow:"hidden" 
-  };
-
-  let wPlaqueEnclosureStyle={marginTop:"24px", marginLeft:"20px"};
-
-    return   <Masonry columns={imagesPerRow} spacing={2}
-    sx={masonryStyle}>
+// try variant='woven'
+    return  <ImageList sx={isPhotoBooth ? { margin: '12px 20px', overflow: 'visible' } : {}} cols={Math.max(1, imagesPerRow)} rowHeight={rowHeight} gap={20} variant='masonry'>
   {arrangedPlaques.map((item) => (
-    <div style={wPlaqueEnclosureStyle} onClick={()=>dispatch({type:"clickHighlight", payload: item})}>
+    <ImageListItem key={item.id ?? item.img} >
+    <div onClick={isPhotoBooth ? undefined : ()=>dispatch({type:"clickHighlight", payload: item})}>
       <PlaqueSelector item={item}/>
-    </div>
+      </div>
+    </ImageListItem>
+    
   ))}
-</Masonry>
+</ImageList>
   }
-
-  const  topRow=arrangedPlaques.slice(0, imagesPerRow);
-  const botRow=arrangedPlaques.slice(imagesPerRow);
-  let masonryStyle={ backgroundColor:"black",  
-  // the plus number eliminates white margin on the bottom
-  height: window.screen.height/2+8,  
-  width: window.screen.width, 
-  marginLeft: "0px", marginTop: "0px", marginRight: "0px"
-  //  overflow:"hidden" 
-};
-let plaqueEnclosureStyle={marginTop:"38px", marginLeft:"10px"};
-
-  if (window.screen.height==1080 && window.screen.width==1920) {
-    masonryStyle={ ...masonryStyle,
-    marginLeft: "1px", marginRight: "1px" };
-  plaqueEnclosureStyle={ ...plaqueEnclosureStyle,
-    marginTop:"12px"};
-  }
-
   return (<>
-  <Stack spacing={0}>
-    <Box>
-  <Masonry columns={imagesPerRow} spacing={2}
-    sx={masonryStyle}>
-  {topRow.map((item) => (
-    <div style={plaqueEnclosureStyle} onClick={()=>dispatch({type:"clickHighlight", payload: item})}>
-    <PlaqueSelector item={item}/></div>
+  <ImageList  cols={imagesPerRow} rowHeight={rowHeight} gap={25} variant='masonry'>
+  {arrangedPlaques.map((item) => (
+    <ImageListItem key={item.img} >
+    <div onClick={isPhotoBooth ? undefined : ()=>dispatch({type:"clickHighlight", payload: item})}>
+      <PlaqueSelector item={item}/>
+      </div>
+    </ImageListItem>
+    
   ))}
-</Masonry>
-</Box>
-<Masonry columns={imagesPerRow} spacing={2}
-sx={masonryStyle}>
-        {botRow.map((item) => (
-          <div style={plaqueEnclosureStyle} onClick={()=>dispatch({type:"clickHighlight", payload: item})}>
-          <PlaqueSelector item={item}/></div>
-        ))}
-      </Masonry>
-</Stack>
+</ImageList>
 </>
 );
 }
