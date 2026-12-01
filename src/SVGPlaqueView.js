@@ -1,106 +1,115 @@
-
-import React from 'react';
-import Gallery from 'react-grid-gallery';
-import {ImageList, ImageListItem} from '@mui/material'
+import React, { useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { PlaqueSelector, CARD_MARGIN } from './SVGPlaqueCard';
-import {Stack, Box} from '@mui/material';
-import Masonry from '@mui/lab/Masonry';
+import { PlaqueSelector } from './SVGPlaqueCard';
+import { addFontSizes } from './plaques';
 
 // need to set to 3 to avoid a scroll bar on 4k resolution.
 export const MARGIN_PIXELS = 1;
 
-function getImagesFromMetadata(metadata, thumbnailSize) {
-  const fetchPlaque = (p) => ({
-    ...p,
-    src: "",
-    thumbnail: "",
-    targetHeight: thumbnailSize.height,
-    // targetHeight: thumbnailSize.height,
-    thumbnailHeight: thumbnailSize.height,
-    thumbnailWidth: thumbnailSize.width- 2*CARD_MARGIN
-  });
-  return metadata.map(fetchPlaque);
+function getImagesFromMetadata(metadata, dim) {
+  let images = [];
+  for (let i = 0; i < metadata.length; i++) {
+    let m = {
+      ...metadata[i],
+      targetWidth: dim.width,
+      targetHeight: dim.height,
+    };
+    images.push(m);
+  }
+  return images;
 }
 
 function SVGPlaqueView(props) {
   const plaqueOnPage = useSelector((state) => state.allPlaques[props.page]);
   const singleRowHeight = useSelector((state) => state.singleRowHeight);
-  const doubleRowHeight=useSelector((state) => state.rowHeight);
+  const doubleRowHeight = useSelector((state) => state.rowHeight);
   const singleRowImagesPerRow = useSelector((state) => state.singleRowImagesPerRow);
-  const doubleRowImagesPerRow=useSelector((state) => state.picsPerCol);
-  const colWidth=useSelector((s)=>s.colWidth);
+  const doubleRowImagesPerRow = useSelector((state) => state.picsPerCol);
+  const colWidth = useSelector((s) => s.colWidth);
+  const isPhotoBooth = useSelector(
+    (state) => state.location?.toLowerCase() === 'photobooth'
+  );
+  const visiblePlaques = useMemo(
+    () =>
+      isPhotoBooth
+        ? plaqueOnPage.plaques.map(addFontSizes)
+        : plaqueOnPage.plaques,
+    [isPhotoBooth, plaqueOnPage]
+  );
 
   const dispatch = useDispatch();
 
-  const rowHeight=(plaqueOnPage.rows===1)?singleRowHeight:doubleRowHeight;
-  const imagesPerRow=(plaqueOnPage.rows===1)?singleRowImagesPerRow:doubleRowImagesPerRow;
+  const rowHeight = plaqueOnPage.rows === 1 ? singleRowHeight : doubleRowHeight;
+  const imagesPerRow = Math.max(
+    1,
+    plaqueOnPage.rows === 1 ? singleRowImagesPerRow : doubleRowImagesPerRow
+  );
 
-  const arrangedPlaques = getImagesFromMetadata(plaqueOnPage.plaques, {width: colWidth, height: rowHeight});
+  const arrangedPlaques = getImagesFromMetadata(visiblePlaques, {
+    width: colWidth,
+    height: rowHeight,
+  });
 
-  if (plaqueOnPage.rows===1) {
-
-    let masonryStyle={ backgroundColor:"black",  
-    // the plus number eliminates white margin on the bottom
-    height: window.screen.height+8,  
-    width: window.screen.width, 
-    marginLeft: "0px", 
-    marginTop: "0px", 
-    // marginRight: "33px"
-    //  overflow:"hidden" 
-  };
-
-  let wPlaqueEnclosureStyle={marginTop:"24px", marginLeft:"20px"};
-
-    return   <Masonry columns={imagesPerRow} spacing={2}
-    sx={masonryStyle}>
-  {arrangedPlaques.map((item) => (
-    <div style={wPlaqueEnclosureStyle} onClick={()=>dispatch({type:"clickHighlight", payload: item})}>
-      <PlaqueSelector item={item}/>
-    </div>
-  ))}
-</Masonry>
-  }
-
-  const  topRow=arrangedPlaques.slice(0, imagesPerRow);
-  const botRow=arrangedPlaques.slice(imagesPerRow);
-  let masonryStyle={ backgroundColor:"black",  
-  // the plus number eliminates white margin on the bottom
-  height: window.screen.height/2+8,  
-  width: window.screen.width, 
-  marginLeft: "0px", marginTop: "0px", marginRight: "0px"
-  //  overflow:"hidden" 
-};
-let plaqueEnclosureStyle={marginTop:"38px", marginLeft:"10px"};
-
-  if (window.screen.height==1080 && window.screen.width==1920) {
-    masonryStyle={ ...masonryStyle,
-    marginLeft: "1px", marginRight: "1px" };
-  plaqueEnclosureStyle={ ...plaqueEnclosureStyle,
-    marginTop:"12px"};
-  }
-
-  return (<>
-  <Stack spacing={0}>
-    <Box>
-  <Masonry columns={imagesPerRow} spacing={2}
-    sx={masonryStyle}>
-  {topRow.map((item) => (
-    <div style={plaqueEnclosureStyle} onClick={()=>dispatch({type:"clickHighlight", payload: item})}>
-    <PlaqueSelector item={item}/></div>
-  ))}
-</Masonry>
-</Box>
-<Masonry columns={imagesPerRow} spacing={2}
-sx={masonryStyle}>
-        {botRow.map((item) => (
-          <div style={plaqueEnclosureStyle} onClick={()=>dispatch({type:"clickHighlight", payload: item})}>
-          <PlaqueSelector item={item}/></div>
+  if (plaqueOnPage.rows === 1) {
+    return (
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${imagesPerRow}, max-content)`,
+          gap: '20px',
+          justifyContent: isPhotoBooth ? 'flex-start' : 'space-evenly',
+          alignItems: 'start',
+          margin: isPhotoBooth ? '12px 20px' : '12px 0',
+          backgroundColor: 'black',
+        }}
+      >
+        {arrangedPlaques.map((item, idx) => (
+          <div
+            key={item.id ?? item.img ?? idx}
+            onClick={
+              isPhotoBooth
+                ? undefined
+                : () => dispatch({ type: 'clickHighlight', payload: item })
+            }
+          >
+            <PlaqueSelector item={item} />
+          </div>
         ))}
-      </Masonry>
-</Stack>
-</>
-);
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: `repeat(${imagesPerRow}, max-content)`,
+        rowGap: '20px',
+        columnGap: '25px',
+        justifyContent: 'space-evenly',
+        alignContent: 'start',
+        width: '100%',
+        height: '100%',
+        overflow: 'hidden',
+        padding: '12px 0',
+        boxSizing: 'border-box',
+        backgroundColor: 'black',
+      }}
+    >
+      {arrangedPlaques.map((item, idx) => (
+        <div
+          key={item.id ?? item.img ?? idx}
+          onClick={
+            isPhotoBooth
+              ? undefined
+              : () => dispatch({ type: 'clickHighlight', payload: item })
+          }
+        >
+          <PlaqueSelector item={item} />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export default SVGPlaqueView;
