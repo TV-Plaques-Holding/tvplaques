@@ -1,0 +1,5 @@
+.search-result-box {
+  max-height: calc(100vh - 363px); /*!important;*/
+  overflow-y: scroll;
+}
+
